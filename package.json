@@ -4,7 +4,14 @@
   "version": "0.1.0",
   "description": "Desktop window for MAS (multi-agent system)",
   "main": "dist/main.js",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "start": "npm run build && electron .",
+    "test": "npm run build && node --test tests/unit.test.mjs tests/app.test.mjs"
+  },
   "devDependencies": {
     "electron": "45.8.2",
     "playwright-core": "1.66.1",
