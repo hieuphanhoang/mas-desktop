@@ -4,10 +4,10 @@ A Windows desktop app built on the existing MAS (`D:\AIStudio\multi-agents-syste
 
 | | |
 |---|---|
-| Status | Approved by the Owner, 2026-12-25. Nothing is built yet. |
+| Status | Approved by the Owner, 2026-12-25. Phase 0 is done ([results](docs/phase-0-results.md)); Phase 1 is being built. |
 | Agreed by | Claude Opus 5.6, Codex GPT-6.3 Astra, agy Gemini 4 Carbon (see [section 9](#9-how-the-three-reviewers-agreed)) |
 | Who builds it | Claude only for now. Codex and agy join as builders later, when the Owner says so |
-| Next step | Phase 0 |
+| Next step | Finish Phase 1 |
 
 ## 1. What you asked for, and where it lands
 
@@ -70,11 +70,13 @@ The engine stays as it is and gains new parts. The desktop part is a thin window
 | Problem | Effect | Fixed in |
 |---|---|---|
 | API keys set on the computer are passed to every agent (`adapters.py`, `clean_environment`), also to the terminals you open | An agent meant for your subscription may be billed to an API key | 2 |
-| Normal Claude and Codex runs load your global MCP servers | Agents can use tools you did not choose for them | 3 |
+| Agent runs load your global MCP servers | Agents can use tools you did not choose for them | 2 |
+| A project folder can bring its own MCP servers and, for Claude, hooks and another model address | Starting an agent in a folder is enough to run programs from that folder | 2 |
 | Any program on this computer can open a MAS session without login | Unsafe once the app holds keys, saves files and starts MCP servers | 1 |
 | The project list always reports 0 active runs | The app cannot warn before closing | 1 |
 | Stopping the engine during a run leaves the agent "unknown" with a paused queue | Quitting the app would break running work | 1 |
-| The engine needs `uv` at run time, not only at install time | The installer must include it | 4 |
+| The engine needs `uv` at run time, not only at install time | Your replies failed without it, and one failed start blocked a thread log | 1 |
+| Agents need a Python or `uv` of their own to reply in a thread | On a PC without them, an agent's reply fails | 4 |
 
 ## 5. Phases
 
@@ -116,6 +118,7 @@ These tests need a few short model runs on your subscriptions. You approve those
 - **Connections page:** finds `claude`, `codex`, `agy` and `opencode`, and shows version and sign-in state, with a button that opens the vendor's sign-in.
 - **API keys:** Anthropic, OpenAI, Google Gemini, and any OpenAI-compatible address (Ollama, LM Studio, OpenRouter). Add, test, replace, delete. The test says whether it costs anything.
 - **Clean separation:** each run receives only the key of its own connection; subscription runs receive none. Before each run the app checks which login the CLI will really use, and refuses to start if that is unclear or not the one you chose.
+- **Closed runs:** every agent starts with the options proven in Phase 0, so your global MCP servers and the project folder's own servers, hooks and addresses stay out. This comes first in Phase 2. Until then, set up agents only in folders you trust.
 - **`agy` agents** in teams, next to Claude, Codex and opencode.
 - **Chat in the Workspace** through an API key or a subscription CLI. It can read the opened folder but not change it, and writes nothing into it.
 - **Add to chat:** attach a file or selected lines. The app shows exactly what will be sent.
@@ -135,7 +138,8 @@ These tests need a few short model runs on your subscriptions. You approve those
 
 ### Phase 4 - Installer for daily use
 
-- Windows installer with its own Python, `uv` and MAS inside. Until then the app starts from a shortcut to the checkout.
+- Windows installer with its own Python and MAS inside. Until then the app starts from a shortcut to the checkout.
+- A `mas` command for the agents' own replies, so they need no Python or `uv` on the PC. Agents get a folder on their PATH that holds only `mas.exe`, so your own `uv` stays visible to them. The installer builds that `mas.exe` itself, because the usual one stops working after a move.
 - Finds your CLIs when started from the Start menu; uninstall keeps your data; database backup before every upgrade.
 
 *Done when:* install, upgrade and uninstall pass on a clean Windows.
@@ -168,9 +172,9 @@ Sources: [Anthropic legal](https://code.claude.com/docs/en/legal-and-compliance)
 - Folder contents, Markdown, project settings and MCP definitions are untrusted input.
 
 **Window to engine**
-- The window loads the engine's loopback address on a port that is chosen once and remembered, so saved UI settings survive. If that port is busy or Phase 0 shows problems, use an Electron custom protocol that forwards to the engine instead.
-- The shell gives its engine a random secret at start, over a private pipe. Its main process adds the secret only to requests that come from the app's main frame and go to the engine. Page JavaScript never sees it.
-- With the shell, `GET /api/v1/session`, shutdown and every other `/api/` route except `/health` and the agents' own Bearer calls need an Owner session opened with that secret. This covers existing routes too (project changes, agent runs, terminals). `mas web` in a browser gets a one-time token in its start address instead.
+- The window loads the engine's loopback address on a port that is chosen once and remembered, so saved UI settings survive. If another program holds that port, the app chooses a new one, says so, and the saved view settings start fresh.
+- The shell gives its engine a random secret at start, over a private pipe. Its main process adds the secret only to requests that come from the app's main frame and go to the engine. Page JavaScript never sees it. A worker of the main frame counts as the main frame, so workers may only come from the app's own files (CSP).
+- With the shell, `GET /api/v1/session`, shutdown and every other `/api/` route except `/health` and the agents' own Bearer calls need an Owner session opened with that secret. This covers existing routes too (project changes, agent runs, terminals). `mas web` in a browser gets a one-time token in its start address instead. Sessions live in the engine's memory and end with it.
 - Never attach to an engine the shell did not start. If one already holds the data folder, offer to stop it (after its runs finish) or to use it in the browser.
 - Shutdown order: pause the queue, finish or cancel runs, close streams, close SQLite. An engine the app did not start is stopped only when the Owner chooses that.
 
@@ -184,8 +188,12 @@ Sources: [Anthropic legal](https://code.claude.com/docs/en/legal-and-compliance)
 **Runs**
 - Separate environments for agent runs, probes, team suggestions, terminals and MCP servers. Besides the API keys, remove `CLAUDE_CODE_OAUTH_TOKEN`, `GOOGLE_GENERATIVE_AI_API_KEY` and custom endpoints unless the connection needs them. `MAS_AGENT_TOKEN` never reaches an MCP server.
 - A connection is recorded in the MAS database, not in the project's shareable JSON.
-- MCP per run: Claude `--strict-mcp-config --mcp-config`; Codex run-time configuration; opencode its config content; agy the ACP `session/new` list. A combination that fails the Phase 0 isolation test is disabled.
-- `agy`: ACP with `--process-per-session` is preferred. The fallback is `agy -p --no-server` with per-run settings. Extend the process inspector and session checks together with it.
+- Start options for every run, also when no server is chosen, because they protect the login too: [start commands](spikes/cli-login-mcp/RESULTS.md#start-commands-mas-must-use). In short: Claude `--strict-mcp-config --mcp-config --setting-sources user`; Codex `--ignore-user-config --disable apps --disable plugins` with `windows.sandbox` passed again; opencode its config content with the project's config switched off; agy the ACP `session/new` list. `recommended.py` runs again after every CLI update; a combination that fails it is disabled.
+- The project's `AGENTS.md` is handed to Claude and opencode explicitly, because these options also switch off their own reading of it.
+- Login check just before each run: Claude's `initialize` answer before the prompt is sent; `codex login status` after removing `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN`; `opencode auth list` in the run's environment; `agy usage --json` with the run's config folder. The CLIs' status commands are not enough on their own.
+- Codex runs use `--no-subagents`; the setting `features.multi_agent=false` that MAS passes today no longer removes the subagent tools.
+- `agy`: ACP with `--process-per-session`. The fallback is `agy -p --no-server`, always with `agentMode` set to Default, because agy now starts in Auto mode and then runs commands without a rule. Extend the process inspector and session checks together with it.
+- `agy` gets a config folder that belongs to the app, and the plugins of the project's `.agents` folders are switched off by name before each run. Without both, it starts MCP servers nobody chose. If that is not possible, the run does not start.
 
 **Tests**
 - Extend the fake-provider tests: broken streams, wrong session, cancel, duplicate request, leaked secret.
@@ -196,7 +204,7 @@ Sources: [Anthropic legal](https://code.claude.com/docs/en/legal-and-compliance)
 - For now Claude does all the work, in `mas/backend/` too, although the `mas/` roster gives that folder to Codex (Owner's decision, 2026-12-25). Codex and agy do not write, review or test this project's code.
 - Codex and agy are still started as test subjects: to prove that the app can run them as agents.
 - Claude reviews each change in a separate pass before it is committed. Changes in `mas/` are still logged in its `.handoff/`.
-- Installs, merges and pushes need the Owner's approval each time.
+- Installs, merges and pushes need the Owner's approval each time. For the Phase 0 and Phase 1 session the Owner allowed merges into `master` of this repository; `main` in `mas/` and every push still need approval.
 
 ## 8. Later, not planned yet
 
@@ -221,3 +229,17 @@ Claude wrote the first draft. Codex and agy checked it against the code without 
 | Live approval prompts | Codex: with MCP. agy: later | Later; until then anything not allowed is refused automatically |
 | Window address | Claude: a new port each start. agy: custom protocol, because a changing port loses saved UI settings | One remembered port, with agy's way as the fallback |
 | Engine already running | Codex: use it after separate approval. agy: never attach | Never attach; offer to stop it or use the browser |
+
+## 10. Plan changes
+
+| Date | What changed | Why | Evidence |
+|---|---|---|---|
+| 2026-12-25 | Finished features are merged into `master` of `multi-agents-app/` without asking | The Owner's message at the start of the session. Merging into `main` of `mas/` and pushing still need approval | Section 7, Working method |
+| 2026-12-25 | A busy port is replaced by a new one; the custom protocol is dropped | The remembered port passed every address test. Losing the view settings in the rare busy case is simpler than a second way to load the app | [Phase 0 results](docs/phase-0-results.md), address and session |
+| 2026-12-25 | Workers may only come from the app's own files | Electron gives a worker of the main frame the same rights as the page, so it could open a session too | [Phase 0 results](docs/phase-0-results.md), address and session |
+| 2026-12-25 | Moved from Phase 4 to Phase 1: your replies in a thread run in the engine's own Python, not through `uv` | The packaging test failed without `uv`, and one failed start blocked the log for good. The same problem already exists today when MAS starts without `uv` on PATH | [Packaging](spikes/packaging/RESULTS.md) |
+| 2026-12-25 | New in Phase 4: a `mas` command for agents' replies, a PATH folder with only `mas.exe`, a `mas.exe` built by the installer. With these, the installer no longer needs `uv` | An agent's reply failed on a PC without Python; the bundle's `uv` hid the user's own; launchers break when the folder moves | [Packaging](spikes/packaging/RESULTS.md) |
+| 2026-12-25 | `agy` needs its own config folder, project plugins switched off, and Default mode for `-p` | With its defaults it started MCP servers nobody chose, and ran a command without a rule | [agy](spikes/cli-agy/RESULTS.md) |
+| 2026-12-25 | Moved from Phase 3 to the start of Phase 2: agents start without your global MCP servers and without anything the project folder brings along. Choosing servers per agent stays in Phase 3 | The same start options protect the login, and today a project folder can run its own programs when an agent starts in it | [Logins and MCP](spikes/cli-login-mcp/RESULTS.md) |
+| 2026-12-25 | The login check is different for each CLI and runs just before the prompt | The status commands of Claude, Codex and opencode can name the wrong login | [Logins and MCP](spikes/cli-login-mcp/RESULTS.md) |
+| 2026-12-25 | Until the `mas/` branch is merged, the app runs from a second working copy of `mas/` in `engine/` | Your normal checkout stays on `main`, untouched | [README](README.md) |
