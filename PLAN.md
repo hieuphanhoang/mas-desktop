@@ -4,10 +4,10 @@ A Windows desktop app built on the existing MAS (`D:\AIStudio\multi-agents-syste
 
 | | |
 |---|---|
-| Status | Approved by the Owner, 2026-12-25. Phase 0 is done ([results](docs/phase-0-results.md)); Phase 1 is being built. |
+| Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and waits for the Owner's review. |
 | Agreed by | Claude Opus 5.6, Codex GPT-6.3 Astra, agy Gemini 4 Carbon (see [section 9](#9-how-the-three-reviewers-agreed)) |
 | Who builds it | Claude only for now. Codex and agy join as builders later, when the Owner says so |
-| Next step | Finish Phase 1 |
+| Next step | The Owner decides: merge `feature/desktop-phase-1` into `main` of `mas/`, then start Phase 2 |
 
 ## 1. What you asked for, and where it lands
 
@@ -180,7 +180,9 @@ Sources: [Anthropic legal](https://code.claude.com/docs/en/legal-and-compliance)
 
 **Files API** (`mas/`, Owner only, never with an agent credential)
 - List one directory level. Read files up to 5 MiB (today 512 KiB) with their encoding and a digest of the raw bytes. The save route needs a larger body limit (12 MiB) than today's 4 MiB.
-- Save existing regular files only, through Windows `ReplaceFileW`, which keeps permissions. Check file identity, digest and protected paths just before. Then compare the replaced file's digest with the opened one: if it differs, put it back and return `409` with both versions. A plain check followed by `os.replace` leaves a gap.
+- Save existing regular files only. During a save no other program can write or replace the file: the engine locks it, checks the protected paths again, compares it byte by byte with the version you opened, renames it away, and gives the new text its name only if the name is still free. If anything differs, nothing is written and the answer is `409` with the version on disk.
+- Windows `ReplaceFileW` is used only between private copies beside the file, to carry permissions, attributes and streams over. A save is noted in the MAS database first, so the next start repairs one that a crash cut off.
+- Files with a second name (hard links) are read-only, because the other name would keep the old text.
 - Text that cannot be encoded returns `422`. Detect UTF-16 and code pages before the binary check, because today's check treats them as binary.
 - Keep the existing path, link and special-file checks. Truncated, binary, LFS and uncertain-encoding files cannot be saved.
 - Network drives and linked folders stay refused, as in MAS today.
@@ -242,4 +244,6 @@ Claude wrote the first draft. Codex and agy checked it against the code without 
 | 2026-12-25 | `agy` needs its own config folder, project plugins switched off, and Default mode for `-p` | With its defaults it started MCP servers nobody chose, and ran a command without a rule | [agy](spikes/cli-agy/RESULTS.md) |
 | 2026-12-25 | Moved from Phase 3 to the start of Phase 2: agents start without your global MCP servers and without anything the project folder brings along. Choosing servers per agent stays in Phase 3 | The same start options protect the login, and today a project folder can run its own programs when an agent starts in it | [Logins and MCP](spikes/cli-login-mcp/RESULTS.md) |
 | 2026-12-25 | The login check is different for each CLI and runs just before the prompt | The status commands of Claude, Codex and opencode can name the wrong login | [Logins and MCP](spikes/cli-login-mcp/RESULTS.md) |
+| 2026-12-25 | A save locks and compares the file itself instead of relying on `ReplaceFileW`. Files with a second name (hard links) are read-only | `ReplaceFileW` overwrites a file that appears between its two internal renames: against a program that saved at the same moment it lost 132 of 1,100 versions. The new way lost none in the same race | `backend/tests/test_safe_save.py` in `mas/` |
+| 2026-12-25 | The encoding guess for old code pages checks first whether a text reads like everyday Korean, Chinese or Japanese | Without this, a short comment was often read in the wrong code page. A guess is still only a guess: you confirm it before you can edit | `backend/tests/test_textcodec.py` in `mas/` |
 | 2026-12-25 | Until the `mas/` branch is merged, the app runs from a second working copy of `mas/` in `engine/` | Your normal checkout stays on `main`, untouched | [README](README.md) |

@@ -4,26 +4,13 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { describe, test } from "node:test";
-import { App, fresh, processes, python, PYTHON, readJson, slash, sleep, startRun, team, until } from "./app.mjs";
+import { describe } from "node:test";
+import { it, python, PYTHON, readJson, slash, sleep, startRun, team, until } from "./app.mjs";
 
 const SLOW = JSON.stringify(["--fake-adapter", "--fake-delay", "1.5"]); // a run takes about 6 s
 
 /** Windows paths, where the drive letter may come in either case. */
 const assertSamePath = (seen, wanted) => assert.equal(path.resolve(seen).toLowerCase(), path.resolve(wanted).toLowerCase());
-
-/** Runs a test on its own folder and leaves no process of it behind, whatever happens. */
-const it = (name, body) => test(name, { timeout: 120_000 }, async () => {
-  const folder = fresh(name.replace(/[^a-z]+/gi, "-").slice(0, 30));
-  const apps = [];
-  const app = (env) => { const one = new App(folder, env); apps.push(one); return one; };
-  try {
-    await body({ folder, app });
-    assert.deepEqual(await until("no process left", async () => { const left = await processes(folder); return left.length === 0 && [left]; }, 5_000), [[]]);
-  } finally {
-    for (const one of apps) await one.clean();
-  }
-});
 
 describe("app", { concurrency: 6 }, () => {
   it("first start on a clean PC asks nothing, and the page has no extra rights", async ({ app }) => {

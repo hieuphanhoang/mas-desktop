@@ -3,6 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { test } from "node:test";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 
@@ -37,7 +38,7 @@ export const python = async (...args) => (await run(PYTHON, ["-I", "-X", "utf8",
 export const processes = async (text) => JSON.parse(await python(path.join(import.meta.dirname, "processes.py"), text));
 
 /** An empty folder for one test. Only folders below work/app-tests are ever deleted. */
-export function fresh(name) {
+function fresh(name) {
   const folder = path.join(WORK, name);
   fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
   fs.mkdirSync(path.join(folder, "data"), { recursive: true });
@@ -117,12 +118,28 @@ export class App {
   }
 }
 
+/** Runs a test on its own folder and leaves no process of it behind, whatever happens. */
+export const it = (name, body, timeout = 120_000) => test(name, { timeout }, async () => {
+  const folder = fresh(name.replace(/[^a-z]+/gi, "-").slice(0, 30));
+  const apps = [];
+  const app = (env) => { const one = new App(folder, env); apps.push(one); return one; };
+  try {
+    await body({ folder, app });
+    await until("no process left", async () => (await processes(folder)).length === 0, 5_000);
+  } finally {
+    for (const one of apps) await one.clean();
+  }
+});
+
 /** Registers a folder as a project with the "solo" team and returns its ids. */
-export async function team(app, root) {
-  fs.mkdirSync(path.join(root, "src"), { recursive: true });
-  fs.writeFileSync(path.join(root, "src/main.c"), "int main(void) { return 0; }\n");
+export async function team(app, root, change = () => undefined) {
+  if (!fs.existsSync(path.join(root, "src"))) {
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    fs.writeFileSync(path.join(root, "src/main.c"), "int main(void) { return 0; }\n");
+  }
   const { body: seen } = await app.api("POST", "/projects/inspect-folder", { root: slash(root) });
   const config = seen.presets[0].config;
+  change(config.agents[0]);
   const { body: created } = await app.api("POST", "/projects", config);
   const url = "/projects/" + config.project.id;
   const { body: preview } = await app.api("POST", url + "/preview", {}, created.revision);
@@ -132,9 +149,54 @@ export async function team(app, root) {
 }
 
 /** Gives the agent a task and waits until its simulated run is going. */
-export async function startRun(app, { url, agent, log }) {
-  const sent = await app.api("POST", `${url}/agents/${agent}/message`, { text: "Look at src.", log_id: log });
+export async function startRun(app, { url, agent, log }, text = "Look at src.") {
+  const sent = await app.api("POST", `${url}/agents/${agent}/message`, { text, log_id: log });
   if (sent.status !== 202) throw new Error(JSON.stringify(sent));
   await until("a running agent", async () => (await app.api("GET", "/service")).body.runs.length === 1);
   return sent.body.delivery_id;
+}
+
+/** The app with a made-up C project, opened through the native folder dialog. */
+export async function withProject(folder, app, env, before = async () => undefined) {
+  const root = path.join(folder, "Lamp board é");
+  const { files } = JSON.parse(await python(path.join(import.meta.dirname, "make_project.py"), root));
+  const one = await app(env).start();
+  const extra = await before(one, root);
+  fs.writeFileSync(path.join(one.data, "folders.json"), JSON.stringify([root]));
+  await one.page.getByRole("button", { name: "Open folder", exact: true }).click();
+  await one.page.getByRole("treeitem", { name: "src" }).waitFor();
+  return { one, ui: new Workspace(one.page), root, files, extra };
+}
+
+class Workspace {
+  constructor(page) { this.page = page; }
+  get panel() { return this.page.locator(".file--on"); }
+  get text() { return this.panel.locator(".cm-content").first(); }
+  get status() { return this.panel.locator(".file__status"); }
+  tab(name) { return this.page.getByRole("tab", { name, exact: true }); }
+  row(name) { return this.page.getByRole("treeitem", { name, exact: true }); }
+  button(name) { return this.panel.getByRole("button", { name, exact: true }); }
+  rows() { return this.page.getByRole("treeitem").allTextContents(); }
+
+  /** Finds and opens a file with Ctrl+P. */
+  async open(name) {
+    await this.page.keyboard.press("Control+p");
+    await this.page.getByRole("combobox", { name: "File name" }).fill(name);
+    await this.page.keyboard.press("Enter");
+    await this.panel.locator(".file__path b", { hasText: path.posix.basename(name) }).waitFor();
+    await this.status.waitFor();
+  }
+
+  /** Types a new first line. */
+  async typeFirstLine(line) {
+    await this.text.click();
+    await this.page.keyboard.press("Control+Home");
+    await this.page.keyboard.type(line);
+    await this.page.keyboard.press("Enter");
+  }
+
+  async save(name) {
+    await this.page.keyboard.press("Control+s");
+    await this.tab(name).waitFor();
+  }
 }
