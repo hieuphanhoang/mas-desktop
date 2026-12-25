@@ -42,6 +42,8 @@ powershell -ExecutionPolicy Bypass -File scripts\make-shortcut.ps1
 ## What to expect
 
 - **First start.** If this computer already has MAS data, the app asks whether to use it, move it into the app's own folder, or start fresh. Nothing is changed before you answer.
+- **Workspace** is the first page: open a folder, find a file with Ctrl+P, read and edit it. Ctrl+S saves only while the file on disk is still the version you opened. If an agent changed it meanwhile, the app shows both versions and you choose. The MAS README (section 9) has the details.
+- **Agents only in folders you trust, for now.** Opening a folder runs nothing. But today a Claude or opencode agent that starts in a folder also starts programs which that folder brings along. Phase 2 fixes this first.
 - **Closing the window** ends the app, unless agents are working. Then it goes on in the tray; open or quit it with the tray icon.
 - **Quit** lists the running work and lets you wait for it or stop it. Waiting tasks stay in their queues. Terminals you opened stay open.
 - **MAS already runs with the same data** (started with `mas web`): the app never joins it. It offers to stop it after its runs, or to go on in the browser.
@@ -70,3 +72,5 @@ To choose the data folder again, quit the app and remove `stateDir` from `settin
 All pages, including the Workspace, are in the MAS repository under `frontend/`.
 
 `npm test` compiles the app and runs its tests in about a minute. They start the real app, off screen, with made-up data and simulated agents. They need the `engine\` folder; set `MAS_DESKTOP_ENGINE` to use another one.
+
+`node tests/live-agent.mjs` lets a real Claude agent change a file that you have open with unsaved text. It uses one short run on your Claude subscription, so it is not part of `npm test`.
