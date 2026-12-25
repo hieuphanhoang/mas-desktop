@@ -1,0 +1,112 @@
+// The text of the app's dialogs, apart from the code that shows them.
+import type { Work } from "./engine";
+
+export interface Question<Id extends string = string> {
+  message: string;
+  detail?: string;
+  /** The last button is the safe way out: Escape and closing the dialog choose it. */
+  buttons: { id: Id; label: string }[];
+  /** What Enter chooses, if not the first button. */
+  preferred?: Id;
+}
+
+export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+const since = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+export function describeRuns(work: Work): string {
+  const shown = work.runs.slice(0, 8).map((run) => `•  ${run.agent_name} in ${run.project_name}, since ${since(run.started_at)}`);
+  if (work.runs.length > shown.length) shown.push(`•  and ${work.runs.length - shown.length} more`);
+  return shown.join("\n");
+}
+
+function describeRest(work: Work): string {
+  const lines = [];
+  if (work.queued_count) lines.push(`${count(work.queued_count, "waiting task")} will stay in the queue for the next start.`);
+  if (work.terminals.length) lines.push(`${count(work.terminals.length, "terminal")} you opened from MAS will stay open.`);
+  return lines.join("\n");
+}
+
+export const quitQuestion = (work: Work): Question<"finish" | "stop" | "stay"> => ({
+  message: `${count(work.runs.length, "agent is", "agents are")} still working. Quit MAS Desktop?`,
+  detail: [describeRuns(work), describeRest(work)].filter(Boolean).join("\n\n"),
+  buttons: [
+    { id: "finish", label: "Quit when they finish" },
+    { id: "stop", label: "Stop them and quit" },
+    { id: "stay", label: "Do not quit" },
+  ],
+});
+
+export const silentQuestion: Question<"stop" | "stay"> = {
+  message: "The MAS engine does not answer. Quit MAS Desktop?",
+  detail: "Agents may still be working. Quitting now stops them.",
+  buttons: [{ id: "stop", label: "Stop everything and quit" }, { id: "stay", label: "Do not quit" }],
+  preferred: "stay",
+};
+
+export const finishingQuestion = (work: Work): Question<"stop" | "wait"> => ({
+  message: "MAS Desktop quits as soon as the running work is done.",
+  detail: describeRuns(work),
+  buttons: [{ id: "stop", label: "Stop it now and quit" }, { id: "wait", label: "Keep waiting" }],
+  preferred: "wait",
+});
+
+export const unsavedQuestion: Question<"back" | "discard"> = {
+  message: "Some files have changes that are not saved.",
+  detail: "If you continue, these changes are lost.",
+  buttons: [{ id: "discard", label: "Continue without saving" }, { id: "back", label: "Go back" }],
+  preferred: "back",
+};
+
+export const crashQuestion: Question<"restart" | "logs" | "quit"> = {
+  message: "The MAS engine stopped unexpectedly.",
+  detail: "Open files and unsaved text in the window are still there. An agent that was running is marked \"unknown\" and waits for you.",
+  buttons: [{ id: "restart", label: "Start it again" }, { id: "logs", label: "Open the log folder" }, { id: "quit", label: "Quit" }],
+};
+
+export const pageCrashQuestion: Question<"reload" | "quit"> = {
+  message: "The page of MAS Desktop stopped working.",
+  detail: "The engine and its agents are not affected. Text you had not saved is lost.",
+  buttons: [{ id: "reload", label: "Load the page again" }, { id: "quit", label: "Quit" }],
+};
+
+export const startFailedQuestion = (reason: string): Question<"again" | "data" | "logs" | "quit"> => ({
+  message: "The MAS engine could not start.",
+  detail: reason,
+  buttons: [
+    { id: "again", label: "Try again" },
+    { id: "data", label: "Choose the data again" },
+    { id: "logs", label: "Open the log folder" },
+    { id: "quit", label: "Quit" },
+  ],
+});
+
+/** Another engine holds the data folder. `work` is null when it does not say what it is doing. */
+export const otherEngineQuestion = (stateDir: string, work: Work | null, found: boolean): Question<"finish" | "browser" | "again" | "quit"> => {
+  if (!found) return {
+    message: "Another program uses the MAS data.",
+    detail: `${stateDir}\n\nIt may be a MAS that is just starting or ending.`,
+    buttons: [{ id: "again", label: "Try again" }, { id: "quit", label: "Quit" }],
+  };
+  if (!work) return {
+    message: "MAS is already running on this data.",
+    detail: `${stateDir}\n\nMAS Desktop cannot stop it, because it is an older version or belongs to another MAS Desktop. Stop it where you started it, then try again.`,
+    buttons: [{ id: "again", label: "Try again" }, { id: "quit", label: "Quit" }],
+  };
+  return {
+    message: "MAS is already running on this data, started with the mas command.",
+    detail: [stateDir, work.runs.length ? `Its agents are still working:\n${describeRuns(work)}` : "None of its agents is working.",
+      "Only one MAS can use the data at a time."].join("\n\n"),
+    buttons: [
+      { id: "finish", label: work.runs.length ? "Stop it when they finish, then start here" : "Stop it and start here" },
+      { id: "browser", label: "Open it in the browser" },
+      { id: "quit", label: "Quit" },
+    ],
+  };
+};
+
+export const waitingForOther = (work: Work | null): Question<"wait"> => ({
+  message: "Waiting for the other MAS to finish.",
+  detail: `${work ? describeRuns(work) + "\n\n" : ""}MAS Desktop starts by itself afterwards. This message closes then.`,
+  buttons: [{ id: "wait", label: "Hide this message" }],
+});

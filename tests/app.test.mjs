@@ -1,0 +1,280 @@
+// The real app from outside: start, close, quit, crash, and what its page may do.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { describe, test } from "node:test";
+import { App, ENGINE, fresh, processes, python, PYTHON, readJson, slash, sleep, startRun, team, until } from "./app.mjs";
+
+const SLOW = JSON.stringify(["--fake-adapter", "--fake-delay", "1.5"]); // a run takes about 6 s
+
+/** Windows paths, where the drive letter may come in either case. */
+const assertSamePath = (seen, wanted) => assert.equal(path.resolve(seen).toLowerCase(), path.resolve(wanted).toLowerCase());
+
+/** Runs a test on its own folder and leaves no process of it behind, whatever happens. */
+const it = (name, body) => test(name, { timeout: 120_000 }, async () => {
+  const folder = fresh(name.replace(/[^a-z]+/gi, "-").slice(0, 30));
+  const apps = [];
+  const app = (env) => { const one = new App(folder, env); apps.push(one); return one; };
+  try {
+    await body({ folder, app });
+    assert.deepEqual(await until("no process left", async () => { const left = await processes(folder); return left.length === 0 && [left]; }, 5_000), [[]]);
+  } finally {
+    for (const one of apps) await one.clean();
+  }
+});
+
+describe("app", { concurrency: 5 }, () => {
+  it("first start on a clean PC asks nothing, and the page has no extra rights", async ({ app }) => {
+    const one = await app().start();
+    assert.deepEqual(one.dialogs(), []);
+    assertSamePath(one.settings().stateDir, path.join(one.data, "state"));
+    assert.equal(new URL(one.page.url()).pathname, "/workspace");
+
+    const rights = await one.page.evaluate(async () => {
+      const state = async (name) => (await navigator.permissions.query({ name })).state;
+      const load = (url) => fetch(url, { mode: "no-cors" }).then(() => "loaded", () => "blocked");
+      const image = (src) => new Promise((resolve) => { const i = new Image(); i.onload = () => resolve("loaded"); i.onerror = () => resolve("blocked"); i.src = src; });
+      return {
+        bridge: Object.keys(window.masDesktop).sort(), node: typeof require + typeof process,
+        opened: window.open("https://example.com/") === null,
+        geolocation: await state("geolocation"), notifications: await state("notifications"),
+        internet: await load("https://example.com/"), image: await image("https://example.com/a.png"),
+        status: await window.masDesktop.engineStatus(),
+        links: [await window.masDesktop.openLink("https://example.com/docs"), await window.masDesktop.openLink("http://example.com/"),
+          await window.masDesktop.openLink("file:///C:/Windows/notepad.exe"), await window.masDesktop.openLink("https://bank.com@evil.example/")],
+      };
+    });
+    assert.deepEqual(rights, {
+      bridge: ["engineStatus", "openLink", "pickFolders", "quit"], node: "undefinedundefined", opened: true,
+      geolocation: "denied", notifications: "denied", internet: "blocked", image: "blocked", status: { state: "running" }, links: [true, false, false, false],
+    });
+    await until("the browser", () => one.stub("open-external").length >= 2);
+    assert.deepEqual(new Set(one.stub("open-external").map((e) => e.url)), new Set(["https://example.com/", "https://example.com/docs"]));
+    await one.page.evaluate(() => { location.href = "https://example.com/"; });
+    await sleep(300);
+    assert.equal(new URL(one.page.url()).hostname, "127.0.0.1");
+
+    // A second start only shows the window of the first.
+    await one.page.evaluate(() => localStorage.setItem("kept", "yes"));
+    const shown = one.stub("shown").length;
+    const second = await app().spawn();
+    assert.equal(await second.ended(), 0);
+    await until("the first window", () => one.stub("shown").length > shown);
+
+    one.command("close"); // no agent works, so the X ends the app
+    assert.equal(await one.ended(), 0);
+    assert.equal(fs.existsSync(path.join(one.data, "state/instance.json")), false);
+    const { port } = one.settings();
+    const again = await app().start();
+    assert.equal(again.settings().port, port);
+    assert.equal(await again.page.evaluate(() => localStorage.getItem("kept")), "yes");
+    await again.page.evaluate(() => window.masDesktop.quit());
+    assert.equal(await again.ended(), 0);
+  });
+
+  it("first start with existing data can use it, move it or start fresh", async ({ folder, app }) => {
+    const names = async (one) => (await one.api("GET", "/projects")).body.items.map((p) => p.name);
+    const bytes = (dir) => fs.readFileSync(path.join(dir, "registry.sqlite3")).toString("base64");
+    const old = path.join(folder, "old");
+    fs.mkdirSync(path.join(folder, "project"));
+    await python(path.join(import.meta.dirname, "make_state.py"), old, slash(path.join(folder, "project")));
+    const env = { MAS_DESKTOP_EXISTING: JSON.stringify([path.join(folder, "nothing-here"), old]) };
+    const before = bytes(old);
+    const leave = async (one) => { one.command("close"); assert.equal(await one.ended(), 0); fs.rmSync(path.join(one.data, "settings.json")); };
+
+    let one = app(env);
+    one.answer(["already on this computer", "Start fresh"]);
+    await one.start();
+    assert.deepEqual(await names(one), []);
+    assert.deepEqual([one.dialogs().length, one.dialogs()[0].buttons], [1, ["Use it", "Move it", "Start fresh", "Quit"]]);
+    assert.match(one.dialogs()[0].detail, /1 project/);
+    assert.equal(bytes(old), before);
+    await leave(one);
+    fs.rmSync(path.join(one.data, "state"), { recursive: true });
+
+    one = app(env);
+    one.answer(["already on this computer", "Use it"]);
+    await one.start();
+    assert.deepEqual(await names(one), ["Old project"]);
+    assertSamePath(one.settings().stateDir, old);
+    await leave(one);
+
+    one = app(env);
+    one.answer(["already on this computer", "Move it"]);
+    await one.start();
+    assert.deepEqual(await names(one), ["Old project"]);
+    assertSamePath(one.settings().stateDir, path.join(one.data, "state"));
+    assertSamePath(readJson(path.join(old, "migrated.json")).migrated_to, path.join(one.data, "state"));
+    await leave(one);
+
+    // Settings lost: the app's own data is offered, and a fresh start never overwrites it.
+    one = app(env);
+    one.answer(["already on this computer", "Start fresh"]);
+    await one.start();
+    assertSamePath(one.settings().stateDir, path.join(one.data, "state-2"));
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+  });
+
+  it("waiting tasks block the move and are announced", async ({ folder, app }) => {
+    const old = path.join(folder, "old");
+    await python(path.join(import.meta.dirname, "make_state.py"), old, slash(folder), "2");
+    const one = app({ MAS_DESKTOP_EXISTING: JSON.stringify([old]) });
+    one.answer(["already on this computer", "Quit"]);
+    await one.spawn();
+    assert.equal(await one.ended(), 0);
+    const [question] = one.dialogs();
+    assert.deepEqual(question.buttons, ["Use it", "Start fresh", "Quit"]);
+    assert.match(question.detail, /2 tasks are waiting.*use your model quota/s);
+    assert.match(question.detail, /Moving is not possible now, because it still has 2 waiting tasks/);
+    assert.equal(fs.existsSync(path.join(one.data, "settings.json")), false);
+  });
+
+  it("closing hides the window while an agent works, and quit can wait for it", async ({ folder, app }) => {
+    const one = await app({ MAS_DESKTOP_ENGINE_ARGS: SLOW }).start();
+    const ids = await team(one, path.join(folder, "project"));
+    const call = await startRun(one, ids);
+    one.command("close");
+    await until("hidden", () => one.stub("hidden").length === 1);
+    assert.equal(one.stub("balloon").length, 1);
+    assert.equal((await one.page.evaluate(() => window.masDesktop.engineStatus())).state, "running");
+
+    one.answer(["still working. Quit", "Do not quit"]);
+    await one.page.evaluate(() => window.masDesktop.quit());
+    await until("the question", () => one.dialogs().length === 1);
+    assert.match(one.dialogs()[0].detail, /in project, since/);
+    await until("the answer", () => one.log().some((e) => e.event === "answer"));
+    one.answer(["still working. Quit", "Quit when they finish"]);
+    await one.page.evaluate(() => window.masDesktop.quit());
+    await until("two questions", () => one.dialogs().length === 2);
+    assert.equal(await one.ended(), 0);
+
+    const again = await app().start();
+    const { body: done } = await again.api("GET", `${ids.url}/calls/${call}`);
+    assert.equal(done.process_outcome, "succeeded");
+    again.command("close");
+    assert.equal(await again.ended(), 0);
+  });
+
+  it("quit can stop a working agent and leaves nothing unknown", async ({ folder, app }) => {
+    const one = await app({ MAS_DESKTOP_ENGINE_ARGS: SLOW }).start();
+    const ids = await team(one, path.join(folder, "project"));
+    const call = await startRun(one, ids);
+    one.answer(["still working. Quit", "Stop them and quit"]);
+    await one.page.evaluate(() => window.masDesktop.quit());
+    assert.equal(await one.ended(10_000), 0);
+
+    const again = await app().start();
+    assert.equal((await again.api("GET", `${ids.url}/calls/${call}`)).body.state, "cancelled");
+    const { status } = (await again.api("GET", ids.url + "/agents")).body.items[0];
+    assert.deepEqual([status.state, status.queue_paused], ["idle", false]);
+    again.command("close");
+    assert.equal(await again.ended(), 0);
+  });
+
+  it("unsaved text stops a quit until the Owner decides", async ({ app }) => {
+    const one = await app().start();
+    await one.page.evaluate(() => { document.body.insertAdjacentHTML("beforeend", "<button id=edit>Edit</button>"); addEventListener("beforeunload", (e) => e.preventDefault()); });
+    await one.page.click("#edit"); // browsers ask only on pages that were used
+    one.answer(["not saved", "Go back"]);
+    one.command("close");
+    await until("the question", () => one.dialogs().length === 1);
+    await sleep(500);
+    assert.equal((await one.api("GET", "/service")).body.state, "running");
+    one.answer(["not saved", "Continue without saving"]);
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+    assert.equal(one.dialogs().length, 2);
+  });
+
+  it("a crashed engine starts again under the same page", async ({ app }) => {
+    const one = await app().start();
+    await one.page.evaluate(() => { window.unsaved = "still here"; });
+    const { pid } = readJson(path.join(one.data, "state/instance.json"));
+    process.kill(pid);
+    await until("the question", () => one.dialogs().length === 1);
+    assert.match(one.dialogs()[0].message, /stopped unexpectedly/);
+    one.answer(["stopped unexpectedly", "Start it again"]);
+    await until("a new engine", () => one.log().filter((e) => e.event === "engine" && e.ok).length === 2);
+    assert.equal((await one.api("GET", "/projects")).status, 200);
+    assert.equal(await one.page.evaluate(() => window.unsaved), "still here");
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+  });
+
+  it("an engine that hangs is ended only when the Owner says so", async ({ app }) => {
+    const one = await app().start();
+    const { pid } = readJson(path.join(one.data, "state/instance.json"));
+    await python("-c", "import psutil, sys; psutil.Process(int(sys.argv[1])).suspend()", String(pid));
+    one.answer(["does not answer", "Do not quit"]);
+    one.command("close");
+    await until("the answer", () => one.log().some((e) => e.event === "answer"), 15_000);
+    assert.equal(one.child.exitCode, null);
+    one.answer(["does not answer", "Stop everything and quit"]);
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+  });
+
+  it("an engine of the mas command on the same data is stopped only when asked", async ({ folder, app }) => {
+    const state = path.join(folder, "shared");
+    const serve = async () => {
+      const child = spawn(PYTHON, ["-I", "-X", "utf8", "-m", "mas_backend", "serve", "--fake-adapter", "--port", "0", "--state-dir", state], { stdio: "ignore" });
+      const ended = new Promise((resolve) => child.once("exit", resolve));
+      await until("mas serve", () => fs.existsSync(path.join(state, "instance.json")));
+      return { child, ended };
+    };
+    const other = await serve();
+    const one = app();
+    fs.writeFileSync(path.join(one.data, "settings.json"), JSON.stringify({ stateDir: state }));
+    one.answer(["already running on this data", "Open it in the browser"]);
+    await one.spawn();
+    assert.equal(await one.ended(), 0);
+    assert.match(one.stub("open-external")[0].url, /^http:\/\/127\.0\.0\.1:\d+\/#start=[0-9a-f]{48}$/);
+    assert.equal(other.child.exitCode, null);
+
+    const two = app();
+    two.answer(["already running on this data", "Stop it and start here"]);
+    await two.start();
+    assert.equal(await other.ended, 0);
+    assert.equal((await two.api("GET", "/service")).body.started_by, "desktop");
+    two.command("close");
+    assert.equal(await two.ended(), 0);
+  });
+
+  it("a busy port is replaced, and the Owner is told", async ({ app }) => {
+    const busy = net.createServer();
+    const port = await new Promise((resolve) => busy.listen(0, "127.0.0.1", () => resolve(busy.address().port)));
+    const one = app();
+    fs.writeFileSync(path.join(one.data, "settings.json"), JSON.stringify({ port }));
+    await one.start();
+    assert.notEqual(one.settings().port, port);
+    assert.ok(one.settings().port >= 20_000 && one.settings().port < 40_000);
+    assert.match(one.stub("balloon")[0].content, /new one/);
+    busy.close();
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+  });
+
+  it("a failed start gives the reason and does not hang", async ({ folder, app }) => {
+    const one = app();
+    const moved = path.join(folder, "moved");
+    fs.mkdirSync(moved);
+    fs.writeFileSync(path.join(moved, "migrated.json"), JSON.stringify({ migrated_to: "D:/elsewhere" }));
+    fs.writeFileSync(path.join(one.data, "settings.json"), JSON.stringify({ stateDir: moved }));
+    one.answer(["could not start", "Choose the data again"]);
+    await one.start(); // no other data exists, so it starts fresh
+    assert.match(one.dialogs()[0].detail, /already migrated to D:\/elsewhere/);
+    assertSamePath(one.settings().stateDir, path.join(one.data, "state"));
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+
+    const missing = app({ MAS_DESKTOP_ENGINE: path.join(folder, "no-engine") });
+    missing.answer(["engine was not found", "Quit"]);
+    await missing.spawn();
+    assert.equal(await missing.ended(), 0);
+  });
+});
+
+test("the tests used the engine of this checkout", () => assert.ok(fs.existsSync(ENGINE)));
