@@ -19,7 +19,7 @@ function writeAsOther(file, text) {
 const lines = (text) => text.replaceAll("\r\n", "\n");
 
 describe("workspace", { concurrency: 5 }, () => {
-  it("a C project is opened, read and searched, and is still open after a restart", async ({ folder, app }) => {
+  it("C projects are opened, read and searched, and are still open after a restart", async ({ folder, app }) => {
     const { one, ui, root } = await withProject(folder, app);
     const { page } = one;
     assert.deepEqual(await ui.rows(), ["Lamp board é", "docs", "include", "legacy", "src", "firmware.bin"]);
@@ -52,12 +52,23 @@ describe("workspace", { concurrency: 5 }, () => {
     await ui.open("firmware.bin");
     await ui.panel.getByText("This is a binary file, so there is no text to show.").waitFor();
 
+    // A second folder, with a file of the same name.
+    const second = path.join(folder, "Second board");
+    fs.cpSync(path.join(root, "src"), path.join(second, "src"), { recursive: true });
+    fs.writeFileSync(path.join(one.data, "folders.json"), JSON.stringify([second]));
+    await page.getByRole("button", { name: "Open folder", exact: true }).click();
+    await ui.row("Second board").waitFor();
+    await page.keyboard.press("Control+p");
+    await page.getByRole("combobox", { name: "File name" }).fill("main.c");
+    await page.getByRole("dialog").getByRole("option", { name: /Second board/ }).click();
+    const all = ["main.cLamp board é/src", "uart.h", "large.c", "too_large.c", "firmware.bin", "main.cSecond board/src"];
+    await until("the second main.c", async () => (await page.getByRole("tab").allTextContents()).join() === all.join());
+
     one.command("close");
     assert.equal(await one.ended(), 0);
     const again = await app().start();
-    const tabs = () => again.page.getByRole("tab").allTextContents();
-    await until("the tabs", async () => (await tabs()).length === 5);
-    assert.deepEqual(await tabs(), ["main.c", "uart.h", "large.c", "too_large.c", "firmware.bin"]);
+    await until("the same tabs", async () => (await again.page.getByRole("tab").allTextContents()).join() === all.join());
+    await again.page.getByRole("treeitem", { name: "Second board" }).waitFor();
     await again.page.getByRole("treeitem", { name: "main.c" }).waitFor();
     again.command("close");
     assert.equal(await again.ended(), 0);
