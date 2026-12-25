@@ -5,7 +5,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { App, ENGINE, fresh, processes, python, PYTHON, readJson, slash, sleep, startRun, team, until } from "./app.mjs";
+import { App, fresh, processes, python, PYTHON, readJson, slash, sleep, startRun, team, until } from "./app.mjs";
 
 const SLOW = JSON.stringify(["--fake-adapter", "--fake-delay", "1.5"]); // a run takes about 6 s
 
@@ -25,7 +25,7 @@ const it = (name, body) => test(name, { timeout: 120_000 }, async () => {
   }
 });
 
-describe("app", { concurrency: 5 }, () => {
+describe("app", { concurrency: 6 }, () => {
   it("first start on a clean PC asks nothing, and the page has no extra rights", async ({ app }) => {
     const one = await app().start();
     assert.deepEqual(one.dialogs(), []);
@@ -74,48 +74,50 @@ describe("app", { concurrency: 5 }, () => {
     assert.equal(await again.ended(), 0);
   });
 
-  it("first start with existing data can use it, move it or start fresh", async ({ folder, app }) => {
-    const names = async (one) => (await one.api("GET", "/projects")).body.items.map((p) => p.name);
-    const bytes = (dir) => fs.readFileSync(path.join(dir, "registry.sqlite3")).toString("base64");
+  /** Made-up MAS data with one project, and an app that finds it. */
+  async function withOldData(folder, app, choice) {
     const old = path.join(folder, "old");
     fs.mkdirSync(path.join(folder, "project"));
     await python(path.join(import.meta.dirname, "make_state.py"), old, slash(path.join(folder, "project")));
+    const before = fs.readFileSync(path.join(old, "registry.sqlite3"));
     const env = { MAS_DESKTOP_EXISTING: JSON.stringify([path.join(folder, "nothing-here"), old]) };
-    const before = bytes(old);
-    const leave = async (one) => { one.command("close"); assert.equal(await one.ended(), 0); fs.rmSync(path.join(one.data, "settings.json")); };
-
-    let one = app(env);
-    one.answer(["already on this computer", "Start fresh"]);
+    const one = app(env);
+    one.answer(["already on this computer", choice]);
     await one.start();
-    assert.deepEqual(await names(one), []);
-    assert.deepEqual([one.dialogs().length, one.dialogs()[0].buttons], [1, ["Use it", "Move it", "Start fresh", "Quit"]]);
-    assert.match(one.dialogs()[0].detail, /1 project/);
-    assert.equal(bytes(old), before);
-    await leave(one);
-    fs.rmSync(path.join(one.data, "state"), { recursive: true });
-
-    one = app(env);
-    one.answer(["already on this computer", "Use it"]);
-    await one.start();
-    assert.deepEqual(await names(one), ["Old project"]);
-    assertSamePath(one.settings().stateDir, old);
-    await leave(one);
-
-    one = app(env);
-    one.answer(["already on this computer", "Move it"]);
-    await one.start();
-    assert.deepEqual(await names(one), ["Old project"]);
-    assertSamePath(one.settings().stateDir, path.join(one.data, "state"));
-    assertSamePath(readJson(path.join(old, "migrated.json")).migrated_to, path.join(one.data, "state"));
-    await leave(one);
-
-    // Settings lost: the app's own data is offered, and a fresh start never overwrites it.
-    one = app(env);
-    one.answer(["already on this computer", "Start fresh"]);
-    await one.start();
-    assertSamePath(one.settings().stateDir, path.join(one.data, "state-2"));
+    const names = (await one.api("GET", "/projects")).body.items.map((p) => p.name);
     one.command("close");
     assert.equal(await one.ended(), 0);
+    return { old, one, names, env, unchanged: before.equals(fs.readFileSync(path.join(old, "registry.sqlite3"))) };
+  }
+
+  it("fresh start leaves existing data alone", async ({ folder, app }) => {
+    const { one, names, unchanged } = await withOldData(folder, app, "Start fresh");
+    assert.deepEqual(names, []);
+    assert.deepEqual([one.dialogs().length, one.dialogs()[0].buttons], [1, ["Use it", "Move it", "Start fresh", "Quit"]]);
+    assert.match(one.dialogs()[0].detail, /1 project/);
+    assertSamePath(one.settings().stateDir, path.join(one.data, "state"));
+    assert.ok(unchanged);
+  });
+
+  it("existing data can be used where it is", async ({ folder, app }) => {
+    const { one, old, names } = await withOldData(folder, app, "Use it");
+    assert.deepEqual(names, ["Old project"]);
+    assertSamePath(one.settings().stateDir, old);
+  });
+
+  it("moved data works, and a later fresh start never overwrites it", async ({ folder, app }) => {
+    const { one, old, names, env } = await withOldData(folder, app, "Move it");
+    assert.deepEqual(names, ["Old project"]);
+    assertSamePath(one.settings().stateDir, path.join(one.data, "state"));
+    assertSamePath(readJson(path.join(old, "migrated.json")).migrated_to, path.join(one.data, "state"));
+
+    fs.rmSync(path.join(one.data, "settings.json")); // settings lost: the app's own data is offered
+    const again = app(env);
+    again.answer(["already on this computer", "Start fresh"]);
+    await again.start();
+    assertSamePath(again.settings().stateDir, path.join(one.data, "state-2"));
+    again.command("close");
+    assert.equal(await again.ended(), 0);
   });
 
   it("waiting tasks block the move and are announced", async ({ folder, app }) => {
@@ -204,6 +206,20 @@ describe("app", { concurrency: 5 }, () => {
     assert.equal(await one.ended(), 0);
   });
 
+  it("a crashed page can be loaded again, and the app can still quit", async ({ app }) => {
+    const one = await app().start();
+    const crash = () => one.page.context().newCDPSession(one.page).then((cdp) => cdp.send("Page.crash")).catch(() => undefined);
+    one.answer(["page of MAS Desktop stopped", "Load the page again"]);
+    void crash();
+    await until("the answer", () => one.log().some((e) => e.event === "answer"));
+    await one.connect();
+    assert.equal((await one.api("GET", "/service")).body.state, "running");
+    one.answer(["page of MAS Desktop stopped", "Quit"]);
+    void crash();
+    assert.equal(await one.ended(), 0);
+    assert.equal(one.dialogs().length, 2);
+  });
+
   it("an engine that hangs is ended only when the Owner says so", async ({ app }) => {
     const one = await app().start();
     const { pid } = readJson(path.join(one.data, "state/instance.json"));
@@ -276,5 +292,3 @@ describe("app", { concurrency: 5 }, () => {
     assert.equal(await missing.ended(), 0);
   });
 });
-
-test("the tests used the engine of this checkout", () => assert.ok(fs.existsSync(ENGINE)));

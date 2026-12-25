@@ -30,7 +30,8 @@ export class OtherEngine {
   }
 
   async finish(): Promise<void> {
-    await call(this.origin, "POST", "/api/v1/service/stop", { [PROBE]: this.token, "Idempotency-Key": randomUUID() }, { runs: "finish" });
+    const answer = await call(this.origin, "POST", "/api/v1/service/stop", { [PROBE]: this.token, "Idempotency-Key": randomUUID() }, { runs: "finish" });
+    if (answer.status >= 400) throw new Error(`The other MAS refused to stop (${answer.status}).`);
   }
 
   /** An address that opens this engine in the browser, once. */

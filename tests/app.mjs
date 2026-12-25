@@ -78,6 +78,11 @@ export class App {
   async start() {
     await this.spawn();
     await until("the page", () => this.log().some((e) => e.event === "window-loaded"), 40_000);
+    return this.connect();
+  }
+
+  async connect() {
+    await this.browser?.close();
     this.browser = await chromium.connectOverCDP(`http://127.0.0.1:${this.debug}`);
     this.page = this.browser.contexts()[0].pages()[0];
     return this;

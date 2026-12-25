@@ -7,7 +7,7 @@ import { choosePort, Engine, type Work } from "./engine";
 import { chooseData } from "./firstStart";
 import { OtherEngine } from "./otherEngine";
 import { DATA, engineMode, existingData, findEngine, LOGS } from "./paths";
-import { SettingsFile } from "./settings";
+import { SettingsFile, type Settings } from "./settings";
 import { createWindow, currentPlace, lockContents, lockSession, openLink } from "./window";
 import { count, crashQuestion, finishingQuestion, otherEngineQuestion, pageCrashQuestion, quitQuestion, silentQuestion, startFailedQuestion, unsavedQuestion, waitingForOther, type Question } from "./words";
 
@@ -27,6 +27,15 @@ function log(event: string, data: Record<string, unknown> = {}) {
     fs.mkdirSync(LOGS, { recursive: true });
     fs.appendFileSync(path.join(LOGS, "desktop.log"), JSON.stringify({ at: new Date().toISOString(), event, ...data }) + "\n");
   } catch { /* a full disk must not stop the app */ }
+}
+
+/** What cannot be saved is asked or chosen again at the next start. */
+function remember(change: Settings) {
+  try {
+    settings.update(change);
+  } catch (error) {
+    log("settings-not-saved", { message: String(error) });
+  }
 }
 
 // ---- dialogs ------------------------------------------------------------
@@ -63,7 +72,7 @@ async function waitForOther(other: OtherEngine, stateDir: string) {
 async function settleLock(stateDir: string): Promise<boolean> {
   const other = await OtherEngine.find(stateDir);
   const answer = await ask(otherEngineQuestion(stateDir, await other?.work().catch(() => null) ?? null, other !== null));
-  if (answer === "finish") await waitForOther(other!, stateDir);
+  if (answer === "finish") await waitForOther(other!, stateDir).catch((error: unknown) => log("other-engine", { message: String(error) }));
   if (answer === "browser") {
     const address = await other!.startAddress();
     if (address) await shell.openExternal(address);
@@ -75,7 +84,7 @@ async function dataFolder(engineDir: string, again: boolean): Promise<string | n
   const chosen = again ? undefined : settings.read().stateDir;
   if (chosen) return chosen;
   const stateDir = await chooseData(engineDir, DATA, existingData(), ask);
-  if (stateDir) settings.update({ stateDir });
+  if (stateDir) remember({ stateDir });
   return stateDir;
 }
 
@@ -92,7 +101,7 @@ async function startEngine(engineDir: string): Promise<boolean> {
     const start = await next.start();
     log("engine", { port, stateDir, ...start });
     if (start.ok) {
-      if (port !== saved) settings.update({ port });
+      if (port !== saved) remember({ port });
       if (saved && port !== saved) {
         tray?.displayBalloon({ title: "MAS Desktop", content: "Another program took its local address, so it uses a new one. Open tabs and view settings start fresh." });
       }
@@ -148,7 +157,7 @@ function openWindow() {
   win = createWindow(place, path.join(ICONS, "icon.ico"));
   const contents = win.webContents;
   win.on("close", (event) => {
-    if (win) settings.update({ window: currentPlace(win) });
+    if (win) remember({ window: currentPlace(win) });
     if (closing) return;
     event.preventDefault();
     void closeAsked();
@@ -178,7 +187,7 @@ async function loadPage() {
 /** The X button: while agents run, the app goes on in the tray; otherwise it ends. */
 async function closeAsked() {
   const now = await work();
-  if (!now?.runs.length) return quit();
+  if (!now?.runs.length) return quit(false, now);
   win?.hide();
   log("hidden", { runs: now.runs.length });
   if (!toldAboutTray) {
@@ -198,11 +207,11 @@ function closeWindow(): Promise<boolean> {
 
 // ---- quit ---------------------------------------------------------------
 
-async function quit(now = false) {
+async function quit(now = false, known?: Work | null) {
   if (asking) return;
   asking = true;
   try {
-    const doing = await work();
+    const doing = known === undefined ? await work() : known;
     if (quitting) { // already waiting for the last runs
       if (now || (doing?.runs.length && (await ask(finishingQuestion(doing))) === "stop")) await engine?.stop();
       return;

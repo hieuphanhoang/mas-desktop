@@ -75,8 +75,8 @@ export class Engine {
   private listen(): Promise<Start> {
     const said = new Promise<Start>((resolve) => {
       let text = "";
-      this.child.stdout!.on("data", (chunk: Buffer) => {
-        text += chunk.toString("utf8");
+      this.child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+        text += chunk;
         for (let end = text.indexOf("\n"); end >= 0; end = text.indexOf("\n")) {
           let line: { event?: string; code?: Failure; message?: string } = {};
           try { line = JSON.parse(text.slice(0, end)); } catch { /* not for us */ }

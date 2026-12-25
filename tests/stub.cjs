@@ -1,6 +1,6 @@
 // Loaded into the app's main process by the running-app tests (electron -r). It keeps the window off
 // the screen and answers the native dialogs, which no test tool can click, from a file.
-const { app, BrowserWindow, dialog, shell, Tray } = require("electron");
+const { BrowserWindow, dialog, shell, Tray } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -49,6 +49,5 @@ setInterval(() => {
   if (!command || command.id <= done) return;
   done = command.id;
   if (command.name === "close") BrowserWindow.getAllWindows()[0]?.close();
-  if (command.name === "tray") note("tray", { alive: !app.isQuitting });
 }, 50).unref();
 note("started", { pid: process.pid });
