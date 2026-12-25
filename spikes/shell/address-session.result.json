@@ -1,0 +1,69 @@
+{
+ "settings": {
+  "ok": true,
+  "theme": "light",
+  "shown": "light",
+  "layout": "tree=312",
+  "origin": "http://127.0.0.1:53694"
+ },
+ "live": {
+  "ok": true,
+  "events": [
+   "registered",
+   "config_saved"
+  ],
+  "after_ms": 13,
+  "mas_page_shows_project": true
+ },
+ "page": {
+  "ok": true,
+  "main_frame": 200,
+  "iframe_without_cookie": 401,
+  "finding_worker_of_main_frame": 200,
+  "node_in_page": "undefined",
+  "secret_like_values_seen": 0
+ },
+ "intruder": {
+  "ok": true,
+  "requests": 19,
+  "refused": 18,
+  "answers": [
+   "200 ok GET /api/v1/health []",
+   "401 owner_secret_required GET /api/v1/session []",
+   "401 owner_secret_required GET /api/v1/session [Origin, Referer, Sec-Fetch-Site]",
+   "401 owner_secret_required GET /api/v1/session [Origin, Referer, Sec-Fetch-Site, X-MAS-Owner-Secret]",
+   "401 owner_secret_required GET /api/v1/session [Origin, Referer, Sec-Fetch-Site, X-MAS-Owner-Secret]",
+   "401 owner_secret_required GET /api/v1/session [Cookie, Origin, Referer, Sec-Fetch-Site]",
+   "401 unauthorized GET /api/v1/session/ [Origin, Referer, Sec-Fetch-Site]",
+   "401 unauthorized GET /api/v1//session [Origin, Referer, Sec-Fetch-Site]",
+   "401 unauthorized GET /api/v1/projects [Origin, Referer, Sec-Fetch-Site]",
+   "401 unauthorized GET /api/v1/projects/demo [Origin, Referer, Sec-Fetch-Site]",
+   "401 unauthorized GET /api/v1/inbox [Origin, Referer, Sec-Fetch-Site]",
+   "401 unauthorized GET /api/v1/capabilities [Origin, Referer, Sec-Fetch-Site]",
+   "401 unauthorized GET /api/v1/projects/demo/events?after=0 [Origin, Referer, Sec-Fetch-Site]",
+   "401 unauthorized GET /api/v1/projects/demo/folders/root/files/content?path=a.c [Origin, Referer, Sec-Fetch-Site]",
+   "401 unauthorized GET /api/v1/projects [Authorization]",
+   "401 unauthorized POST /api/v1/projects [Content-Type, Idempotency-Key, Origin, Referer, Sec-Fetch-Site, X-MAS-CSRF]",
+   "401 unauthorized PUT /api/v1/projects/demo [Content-Type, Idempotency-Key, If-Match, Origin, Referer, Sec-Fetch-Site, X-MAS-CSRF]",
+   "401 unauthorized POST /api/v1/projects/demo/agents/a/call [Content-Type, Idempotency-Key, Origin, Referer, Sec-Fetch-Site, X-MAS-CSRF]",
+   "401 unauthorized POST /api/v1/spike/terminal [Content-Type, Idempotency-Key, Origin, Referer, Sec-Fetch-Site, X-MAS-CSRF]"
+  ],
+  "secret_visible_in": {
+   "arguments": 0,
+   "environment": 0,
+   "instance.json": 0
+  }
+ },
+ "other_page": {
+  "ok": true,
+  "read": "blocked: TypeError",
+  "write": "blocked: TypeError",
+  "session_in_plain_browser": 401
+ },
+ "navigation": {
+  "ok": true,
+  "url_unchanged": true,
+  "windows": 1,
+  "geolocation": "denied 1"
+ }
+}

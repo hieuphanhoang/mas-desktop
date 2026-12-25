@@ -1,0 +1,221 @@
+diff --git a/backend/src/mas_backend/__main__.py b/backend/src/mas_backend/__main__.py
+new file mode 100644
+index 0000000..d47f0b3
+--- /dev/null
++++ b/backend/src/mas_backend/__main__.py
+@@ -0,0 +1,4 @@
++"""python -m mas_backend: the same entry point as the mas command."""
++from .cli import main
++
++main()
+diff --git a/backend/src/mas_backend/app.py b/backend/src/mas_backend/app.py
+index ea72604..f224461 100644
+--- a/backend/src/mas_backend/app.py
++++ b/backend/src/mas_backend/app.py
+@@ -47,7 +47,7 @@ def origin_valid(value):
+ 
+ def create_app(state_dir: Path, contract_dir: Path, static_dir: Path | None = None,
+                dev_allowed_origins=(), capabilities=None, fake_adapter=False, fake_delay=0.3,
+-               real_adapters=False, adapters=None):
++               real_adapters=False, adapters=None, owner_secret=None):
+     if fake_adapter and real_adapters:
+         raise ValueError("Choose fake or real adapters, not both")
+     if any(not origin_valid(value) for value in dev_allowed_origins):
+@@ -195,6 +195,9 @@ def create_app(state_dir: Path, contract_dir: Path, static_dir: Path | None = No
+         value = store.session(cookie)
+         created = value is None
+         if created:
++            given = request.headers.get("x-mas-owner-secret", "")
++            if owner_secret and not secrets.compare_digest(given.encode(), owner_secret.encode()):
++                raise Problem(401, "owner_secret_required", "Only the app that started this engine can open an Owner session.")
+             cookie, value = store.new_session()
+         response = JSONResponse(value, headers={"Cache-Control": "no-store"})
+         if created:
+@@ -355,6 +358,24 @@ def create_app(state_dir: Path, contract_dir: Path, static_dir: Path | None = No
+     install_routes(app, runtime, events, body, mutation, mutation_response)
+     install_vcs_routes(app, store)
+ 
++    # Spike only: the two process kinds whose lifetime Phase 0 must prove.
++    @app.post("/api/v1/spike/terminal")
++    async def spike_terminal():
++        from .adapters import clean_environment
++        from .platform.terminal_windows import launch
++        process = launch("Write-Host 'Owner terminal opened by the spike engine'", clean_environment(), str(state_dir))
++        app.state.spike_terminal = process
++        return dict(pid=process.pid)
++
++    @app.post("/api/v1/spike/run")
++    async def spike_run():
++        import asyncio, subprocess, sys
++        from .adapters import OwnedTree
++        process = await asyncio.create_subprocess_exec(sys.executable, "-c", "import time; time.sleep(600)",
++            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
++        app.state.spike_run = process, OwnedTree(process)
++        return dict(pid=process.pid)
++
+     @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+     async def unsupported(path: str):
+         raise Problem(422, "unsupported_capability", "This route is not implemented in backend increment I1.")
+diff --git a/backend/src/mas_backend/cli.py b/backend/src/mas_backend/cli.py
+index 239852f..6ac99e6 100644
+--- a/backend/src/mas_backend/cli.py
++++ b/backend/src/mas_backend/cli.py
+@@ -104,6 +104,7 @@ def add_service_arguments(parser):
+     parser.add_argument("--state-dir", type=Path, help="Registry and backups" + note + "the user data directory)")
+     parser.add_argument("--contract-dir", type=Path, help="API contract" + note + "bundled)")
+     parser.add_argument("--static-dir", type=Path, help="Built web UI" + note + "bundled)")
++    parser.add_argument("--shell", action="store_true", help="Started by MAS Desktop: secret on stdin, status on stdout, stop at end of input")
+     adapter_mode = parser.add_mutually_exclusive_group()
+     adapter_mode.add_argument("--fake-adapter", action="store_true", help="Enable simulated runs; never invokes provider CLIs")
+     adapter_mode.add_argument("--real-adapters", action="store_true", help="Enable real Claude/Codex managed turns; model calls require Owner authorization")
+@@ -136,7 +137,14 @@ def open_when_ready(host, port, instance_token, stopped):
+             return
+ 
+ 
+-def run_service(args, origins):
++def ready_when_serving(link, host, port, instance_token, stopped):
++    while not stopped.wait(0.05):
++        if matches(host, port, instance_token):
++            link.send("ready", port=port, pid=os.getpid())
++            return
++
++
++def run_service(args, origins, link=None, secret=None):
+     """Own the state directory until shutdown. No reload/workers: one registry
+     owner, so a second process on this directory is rejected by the OS lock."""
+     state_dir = args.state_dir.resolve()
+@@ -148,7 +156,7 @@ def run_service(args, origins):
+         try:
+             port = sock.getsockname()[1]
+             app = create_app(state_dir, args.contract_dir.resolve(), args.static_dir.resolve(), origins,
+-                             fake_adapter=args.fake_adapter, real_adapters=args.real_adapters)
++                             fake_adapter=args.fake_adapter, real_adapters=args.real_adapters, owner_secret=secret)
+             url = base_url(args.host, port)
+             app.state.runtime.api_url = url + "/api/v1"
+             app.state.instance_token = token()
+@@ -166,8 +174,16 @@ def run_service(args, origins):
+                                          args=(args.host, port, app.state.instance_token, stopped)).start()
+                 server_cfg = uvicorn.Config(app, host=args.host, port=port, workers=1,
+                                             access_log=False, proxy_headers=False)
++                server = uvicorn.Server(server_cfg)
++                if link:
++                    def stop():
++                        app.state.events.closing = True
++                        server.should_exit = True
++                    link.watch(stop)
++                    threading.Thread(target=ready_when_serving, daemon=True,
++                                     args=(link, args.host, port, app.state.instance_token, stopped)).start()
+                 with clean_termination():
+-                    asyncio.run(uvicorn.Server(server_cfg).serve(sockets=[sock]))
++                    asyncio.run(server.serve(sockets=[sock]))
+             finally:
+                 stopped.set()
+                 app.state.store.db.close()
+@@ -248,6 +264,20 @@ def main(argv=None):
+         if not isinstance(origins, list) or any(not isinstance(o, str) for o in origins):
+             parser.error("dev_allowed_origins must be a list of origins.")
+         try:
++            if args.shell:
++                from .shell_link import ShellLink
++                link = ShellLink()
++                try:
++                    run_service(args, origins, link, link.secret())
++                    link.send("stopped")
++                    os._exit(0)  # the watcher thread may still block on the pipe
++                except StateLocked as error:
++                    link.send("failed", code="state_locked", message=str(error))
++                except OSError as error:
++                    link.send("failed", code="port_unavailable", message=str(error))
++                except ValueError as error:
++                    link.send("failed", code="cannot_start", message=str(error))
++                os._exit(2)
+             run_service(args, origins)
+         except StateLocked:
+             if args.command != "web":
+diff --git a/backend/src/mas_backend/events.py b/backend/src/mas_backend/events.py
+index 929a3fc..0e67b99 100644
+--- a/backend/src/mas_backend/events.py
++++ b/backend/src/mas_backend/events.py
+@@ -20,6 +20,7 @@ class BoundedEventResponse(StreamingResponse):
+ class Events:
+     def __init__(self, store):
+         self.store = store
++        self.closing = False
+ 
+     def batch(self, project_id, after):
+         record = self.store.project(project_id)
+@@ -44,7 +45,7 @@ class Events:
+ 
+     async def stream(self, project_id, after, principal, disconnected):
+         last_heartbeat = asyncio.get_running_loop().time()
+-        while self.store.session(principal) and not await disconnected():
++        while not self.closing and self.store.session(principal) and not await disconnected():
+             batch = self.batch(project_id, after)
+             for event in batch:
+                 yield f"id: {event['event_id']}\nevent: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+diff --git a/backend/src/mas_backend/shell_link.py b/backend/src/mas_backend/shell_link.py
+new file mode 100644
+index 0000000..d12783d
+--- /dev/null
++++ b/backend/src/mas_backend/shell_link.py
+@@ -0,0 +1,60 @@
++"""Private pipe between the engine and the desktop shell that started it (Phase 0 spike).
++
++Shell -> engine (stdin): one JSON line {"secret": "..."}; afterwards the pipe only stays open.
++End of file means the shell quit or crashed, and the engine stops by itself.
++Engine -> shell (stdout): JSON lines, {"event": "ready" | "failed" | "stopped", ...}.
++"""
++import json
++import os
++import re
++import sys
++import threading
++
++HARD_STOP_SECONDS = 15
++
++
++class ShellLink:
++    def __init__(self):
++        # Keep both pipes private: children and stray print() calls get NUL and stderr instead.
++        self.reader = os.fdopen(os.dup(0), "rb", buffering=0)
++        self.writer = os.fdopen(os.dup(1), "wb", buffering=0)
++        null = os.open(os.devnull, os.O_RDONLY)
++        os.dup2(null, 0)
++        os.close(null)
++        os.dup2(2, 1)
++        sys.stdin = open(0, "r", closefd=False)
++
++    def _line(self):
++        line = bytearray()
++        while len(line) < 4096:
++            char = self.reader.read(1)
++            if not char or char == b"\n":
++                break
++            line += char
++        return bytes(line)
++
++    def secret(self):
++        try:
++            value = json.loads(self._line())["secret"]
++        except (ValueError, KeyError, TypeError):
++            value = None
++        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
++            raise ValueError("Expected the start secret of the desktop shell on stdin.")
++        return value
++
++    def send(self, event, **data):
++        try:
++            self.writer.write((json.dumps(dict(event=event, **data)) + "\n").encode())
++        except OSError:
++            pass  # the shell is gone; the watcher stops the engine
++
++    def watch(self, stop):
++        def run():
++            try:
++                while self.reader.read(4096):
++                    pass
++            except OSError:
++                pass
++            threading.Timer(HARD_STOP_SECONDS, os._exit, args=(3,)).start()
++            stop()
++        threading.Thread(target=run, name="shell-link", daemon=True).start()
