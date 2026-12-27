@@ -6,12 +6,14 @@ import path from "node:path";
 import { choosePort, Engine, type Work } from "./engine";
 import { chooseData } from "./firstStart";
 import { OtherEngine } from "./otherEngine";
-import { DATA, engineMode, existingData, findEngine, LOGS } from "./paths";
+import { APP_ID, DATA, engineMode, existingData, findEngine, INSTALLED, LOGS } from "./paths";
 import { SettingsFile, type Settings } from "./settings";
 import { createWindow, currentPlace, lockContents, lockSession, openLink } from "./window";
-import { count, crashQuestion, finishingQuestion, otherEngineQuestion, pageCrashQuestion, quitQuestion, silentQuestion, startFailedQuestion, unsavedQuestion, waitingForOther, type Question } from "./words";
+import { busy, crashQuestion, finishingQuestion, otherEngineQuestion, pageCrashQuestion, quitQuestion, silentQuestion, startFailedQuestion, unsavedQuestion, waitingForOther, workers, workersAre, type Question } from "./words";
 
 const ICONS = path.join(__dirname, "../assets");
+/** The installer starts the app once more with this switch and waits: the running app then asks and quits as usual. */
+const QUIT_FOR_UPDATE = "--quit-for-update";
 const settings = new SettingsFile(path.join(DATA, "settings.json"));
 
 let engine: Engine | null = null;
@@ -187,12 +189,12 @@ async function loadPage() {
 /** The X button: while agents run, the app goes on in the tray; otherwise it ends. */
 async function closeAsked() {
   const now = await work();
-  if (!now?.runs.length) return quit(false, now);
+  if (!now || !busy(now)) return quit(false, now);
   win?.hide();
-  log("hidden", { runs: now.runs.length });
+  log("hidden", { runs: busy(now) });
   if (!toldAboutTray) {
     toldAboutTray = true;
-    tray?.displayBalloon({ title: "MAS Desktop keeps running", content: `${count(now.runs.length, "agent is", "agents are")} working. Open or quit the app with its tray icon.` });
+    tray?.displayBalloon({ title: "MAS Desktop keeps running", content: `${workersAre(now)} working. Open or quit the app with its tray icon.` });
   }
 }
 
@@ -213,10 +215,10 @@ async function quit(now = false, known?: Work | null) {
   try {
     const doing = known === undefined ? await work() : known;
     if (quitting) { // already waiting for the last runs
-      if (now || (doing?.runs.length && (await ask(finishingQuestion(doing))) === "stop")) await engine?.stop();
+      if (now || (doing && busy(doing) && (await ask(finishingQuestion(doing))) === "stop")) await engine?.stop();
       return;
     }
-    const answer = engine && !doing ? await ask(silentQuestion) : doing?.runs.length ? await ask(quitQuestion(doing)) : "finish";
+    const answer = engine && !doing ? await ask(silentQuestion) : doing && busy(doing) ? await ask(quitQuestion(doing)) : "finish";
     if (answer === "stay") return;
     quitting = true;
     if (!(await closeWindow())) { quitting = false; return; }
@@ -224,7 +226,7 @@ async function quit(now = false, known?: Work | null) {
     if (!engine) return leave(); // otherwise the end of the engine ends the app
     const last = answer === "finish" ? await engine.finish().catch(() => null) : null;
     if (!last) await engine?.stop(doing ? undefined : 3_000);
-    else if (last.runs.length) tray?.setToolTip(`MAS Desktop quits when ${count(last.runs.length, "agent")} finished`);
+    else if (busy(last)) tray?.setToolTip(`MAS Desktop quits when ${workers(last)} finished`);
   } finally {
     asking = false;
   }
@@ -244,7 +246,7 @@ function openTray() {
   tray.on("click", () => (win ? show() : void quit()));
   tray.on("right-click", async () => {
     const now = await work();
-    const running = now?.runs.length ? `${count(now.runs.length, "agent is", "agents are")} working` : "No agent is working";
+    const running = now && busy(now) ? `${workersAre(now)} working` : "No agent is working";
     tray?.popUpContextMenu(Menu.buildFromTemplate([
       { label: running, enabled: false },
       { type: "separator" },
@@ -278,14 +280,15 @@ function openBridge() {
 // ---- start --------------------------------------------------------------
 
 async function start() {
-  app.setAppUserModelId("MAS.Desktop");
+  app.setAppUserModelId(APP_ID);
   Menu.setApplicationMenu(menu);
   lockSession(() => engine, () => win?.webContents ?? null);
   openTray();
   openBridge();
   const engineDir = findEngine();
   if (!engineDir) {
-    await ask({ message: "The MAS engine was not found.", detail: "Follow the set-up steps in README.md, then start MAS Desktop again.", buttons: [{ id: "quit", label: "Quit" }] });
+    await ask({ message: "The MAS engine was not found.", detail: INSTALLED ? "Files of MAS Desktop are missing. Run its installer again: your data stays."
+      : "Follow the set-up steps in README.md, then start MAS Desktop again.", buttons: [{ id: "quit", label: "Quit" }] });
     return leave();
   }
   openWindow();
@@ -294,9 +297,12 @@ async function start() {
 }
 
 app.setPath("userData", path.join(DATA, "window"));
-if (app.requestSingleInstanceLock()) {
+if (app.requestSingleInstanceLock() && !process.argv.includes(QUIT_FOR_UPDATE)) {
   app.on("web-contents-created", (_event, contents) => lockContents(contents, () => engine));
-  app.on("second-instance", () => (quitting ? void quit() : show()));
+  app.on("second-instance", (_event, argv) => {
+    show();
+    if (quitting || argv.includes(QUIT_FOR_UPDATE)) void quit();
+  });
   app.on("window-all-closed", () => undefined); // the tray icon keeps the app alive
   app.on("before-quit", (event) => { event.preventDefault(); void quit(); });
   void app.whenReady().then(start).catch((error: unknown) => {

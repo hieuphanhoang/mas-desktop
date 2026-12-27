@@ -14,9 +14,21 @@ export const count = (n: number, one: string, many = one + "s") => `${n} ${n ===
 
 const since = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
+/** How much a stop would interrupt: agents and chat answers. */
+export const busy = (work: Work | null | undefined) => (work?.runs.length ?? 0) + (work?.answers?.length ?? 0);
+
+/** "2 agents and 1 chat" */
+export const workers = (work: Work) =>
+  [work.runs.length && count(work.runs.length, "agent"), work.answers?.length && count(work.answers.length, "chat")].filter(Boolean).join(" and ");
+
+/** "2 agents and 1 chat are" */
+export const workersAre = (work: Work) => `${workers(work)} ${busy(work) === 1 ? "is" : "are"}`;
+
 export function describeRuns(work: Work): string {
-  const shown = work.runs.slice(0, 8).map((run) => `•  ${run.agent_name} in ${run.project_name}, since ${since(run.started_at)}`);
-  if (work.runs.length > shown.length) shown.push(`•  and ${work.runs.length - shown.length} more`);
+  const all = [...work.runs.map((run) => `•  ${run.agent_name} in ${run.project_name}, since ${since(run.started_at)}`),
+    ...(work.answers ?? []).map((chat) => `•  Chat "${chat.chat_title}" in ${chat.project_name}, since ${since(chat.started_at)}`)];
+  const shown = all.slice(0, 8);
+  if (all.length > shown.length) shown.push(`•  and ${all.length - shown.length} more`);
   return shown.join("\n");
 }
 
@@ -28,7 +40,7 @@ function describeRest(work: Work): string {
 }
 
 export const quitQuestion = (work: Work): Question<"finish" | "stop" | "stay"> => ({
-  message: `${count(work.runs.length, "agent is", "agents are")} still working. Quit MAS Desktop?`,
+  message: `${workersAre(work)} still working. Quit MAS Desktop?`,
   detail: [describeRuns(work), describeRest(work)].filter(Boolean).join("\n\n"),
   buttons: [
     { id: "finish", label: "Quit when they finish" },
@@ -95,10 +107,10 @@ export const otherEngineQuestion = (stateDir: string, work: Work | null, found: 
   };
   return {
     message: "MAS is already running on this data, started with the mas command.",
-    detail: [stateDir, work.runs.length ? `Its agents are still working:\n${describeRuns(work)}` : "None of its agents is working.",
+    detail: [stateDir, busy(work) ? `It is still working:\n${describeRuns(work)}` : "None of its agents is working.",
       "Only one MAS can use the data at a time."].join("\n\n"),
     buttons: [
-      { id: "finish", label: work.runs.length ? "Stop it when they finish, then start here" : "Stop it and start here" },
+      { id: "finish", label: busy(work) ? "Stop it when they finish, then start here" : "Stop it and start here" },
       { id: "browser", label: "Open it in the browser" },
       { id: "quit", label: "Quit" },
     ],
