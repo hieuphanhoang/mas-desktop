@@ -17,6 +17,8 @@ export interface Work {
   state: "running" | "stopping";
   started_by: "desktop" | "command";
   runs: (Worker & { delivery_id: string; started_at: string })[];
+  /** Chat answers being written. An older engine does not have them. */
+  answers?: { project_name: string; chat_title: string; started_at: string }[];
   queued_count: number;
   terminals: Worker[];
 }

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { freshFolder, dataQuestion, moveBlocker } from "../dist/firstStart.js";
 import { clean, SettingsFile } from "../dist/settings.js";
 import { mayRequest, webLink, withSecret } from "../dist/window.js";
-import { otherEngineQuestion, quitQuestion, unsavedQuestion } from "../dist/words.js";
+import { busy, otherEngineQuestion, quitQuestion, unsavedQuestion } from "../dist/words.js";
 
 const engine = { origin: "http://127.0.0.1:23456", secret: "5e".repeat(32) };
 const SESSION = engine.origin + "/api/v1/session";
@@ -91,6 +91,13 @@ test("dialogs end with the safe answer, and offer a move only when it can work",
   assert.match(quit.detail, /and 1 more/);
   assert.match(quit.detail, /1 waiting task will stay.*\n1 terminal you opened/);
   assert.match(quitQuestion({ ...work, runs: [run] }).message, /^1 agent is still working/);
+  // Chat answers count too; an engine without them still works (all cases above).
+  const chat = { project_name: "Firmware", chat_title: "Pins", started_at: run.started_at };
+  assert.match(quitQuestion({ ...work, runs: [], answers: [chat] }).message, /^1 chat is still working/);
+  assert.match(quitQuestion({ ...work, runs: [], answers: [chat] }).detail, /Chat "Pins" in Firmware, since/);
+  assert.match(quitQuestion({ ...work, runs: [run, run], answers: [chat] }).message, /^2 agents and 1 chat are still working/);
+  assert.deepEqual([busy(null), busy({ ...work, answers: [] }), busy({ ...work, answers: [chat] })], [0, 9, 10]);
+  assert.match(otherEngineQuestion("D:\\old", { ...work, runs: [], answers: [chat] }, true).buttons[0].label, /when they finish/);
   assert.equal(unsavedQuestion.buttons.at(-1).id, "back");
   assert.deepEqual(otherEngineQuestion("D:\\old", null, true).buttons.map((b) => b.id), ["again", "quit"]);
   assert.deepEqual(otherEngineQuestion("D:\\old", work, true).buttons.map((b) => b.id), ["finish", "browser", "quit"]);

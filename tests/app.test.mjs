@@ -147,6 +147,23 @@ describe("app", { concurrency: 6 }, () => {
     assert.equal(await again.ended(), 0);
   });
 
+  it("the installer can ask the app to quit, and a working agent is still asked about", async ({ folder, app }) => {
+    const idle = await app().spawn("--quit-for-update"); // nothing runs, so there is nothing to end
+    assert.equal(await idle.ended(), 0);
+    assert.deepEqual([idle.log(), idle.stub("shown")], [[], []]);
+
+    const one = await app({ MAS_DESKTOP_ENGINE_ARGS: SLOW }).start();
+    await startRun(one, await team(one, path.join(folder, "project")));
+    one.answer(["still working. Quit", "Do not quit"]);
+    const ask = async () => assert.equal(await (await app().spawn("--quit-for-update")).ended(), 0);
+    await ask();
+    await until("the answer", () => one.log().some((e) => e.event === "answer" && e.answer === "stay"));
+    assert.equal(one.child.exitCode, null);
+    one.answer(["still working. Quit", "Quit when they finish"]);
+    await ask();
+    assert.equal(await one.ended(), 0);
+  });
+
   it("quit can stop a working agent and leaves nothing unknown", async ({ folder, app }) => {
     const one = await app({ MAS_DESKTOP_ENGINE_ARGS: SLOW }).start();
     const ids = await team(one, path.join(folder, "project"));
