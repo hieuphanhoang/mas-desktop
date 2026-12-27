@@ -1,5 +1,6 @@
 {
   "name": "mas-desktop",
+  "productName": "MAS Desktop",
   "private": true,
   "version": "0.1.0",
   "description": "Desktop window for MAS (multi-agent system)",
@@ -14,6 +15,7 @@
   },
   "devDependencies": {
     "electron": "45.8.2",
+    "electron-builder": "26.18.0",
     "playwright-core": "1.66.1",
     "typescript": "5.9.3"
   }
