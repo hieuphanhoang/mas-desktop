@@ -168,7 +168,7 @@ export async function withProject(folder, app, env, before = async () => undefin
   return { one, ui: new Workspace(one.page), root, files, extra };
 }
 
-class Workspace {
+export class Workspace {
   constructor(page) { this.page = page; }
   get panel() { return this.page.locator(".file--on"); }
   get text() { return this.panel.locator(".cm-content").first(); }

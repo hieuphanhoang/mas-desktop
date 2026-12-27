@@ -2,9 +2,34 @@
 
 A Windows window around [MAS](../multi-agents-system/mas): open folders, read and edit files, and run your team of agents. The plan and what is done so far are in [PLAN.md](PLAN.md).
 
-There is no installer yet. The app runs from this folder and uses a MAS checkout as its engine.
+There are two ways to run it: install it with the [installer](#installer), or start it [from this folder](#from-this-folder) with a MAS checkout as its engine.
 
-## Set up (once)
+## Installer
+
+Start `mas-desktop-setup-<version>.exe`. It installs for your Windows account only, without administrator rights, into `%LOCALAPPDATA%\Programs\mas-desktop` (about 380 MB), adds a Start menu entry and starts the app. This takes about half a minute. The PC needs no Python, Node or `uv`. You still need the agent programs you want to use (`claude`, `codex`, `agy` or `opencode`), and Git for the review pages.
+
+- **Windows warns, because the installer is not signed.** "Windows protected your PC" appears: choose *More info*, then *Run anyway*, only if you built the file yourself or its SHA-256 matches the one you were given (`Get-FileHash <file>`). Where Smart App Control is on, Windows may block the app without such a choice.
+- **Another version:** start its installer over the old one. An open app is asked to quit first, with its usual question about working agents; the installer never ends it by force. The first start of the new version copies the database into `registry-backups` in the data folder. An older version does not start on data that a newer one has used, and says how to go back.
+- **Uninstall** in the Windows settings under Apps. Your projects and the MAS data stay, and the uninstaller says where.
+- The installed app and the one from this folder share the data folder, so only one of them runs at a time. Data in a MAS checkout is offered only by the app started from this folder.
+
+Silent use: `/S` installs without a window, `/D=<folder>` (last, without quotes) chooses an empty folder. Exit code 3 means that the app was still open and nothing was changed; 4 means that the folder holds other files.
+
+### Build it
+
+You need git, Node 24 and `uv`, and the internet for the first build:
+
+```text
+uv run --no-project packaging/build.py --mas ..\multi-agents-system\mas
+```
+
+It takes about four minutes. The result is in `work\installer\`: the installer and a `.json` file with its SHA-256 and the commits and versions inside. Only committed files get in. `--help` lists the options, such as other repositories, commits and folders. Both repositories must have the same version number (`package.json` here, `backend/pyproject.toml` in MAS); raise it for every installer you give away.
+
+The licence texts of everything inside are in `resources\engine\licenses` of the install folder. Electron's own are in the install folder itself.
+
+## From this folder
+
+### Set up (once)
 
 You need Node 24 and `uv`. From this folder:
 
@@ -27,7 +52,7 @@ npm --prefix frontend ci
 npm --prefix frontend run build
 ```
 
-## Start
+### Start
 
 ```text
 npm start
@@ -67,10 +92,13 @@ To choose the data folder again, quit the app and remove `stateDir` from `settin
 | [src/window.ts](src/window.ts) | The window and its security rules |
 | [src/firstStart.ts](src/firstStart.ts), [src/otherEngine.ts](src/otherEngine.ts) | Existing data; an engine the app did not start |
 | [src/words.ts](src/words.ts) | Every text of the native dialogs |
+| [packaging/](packaging/) | [build.py](packaging/build.py) makes the installer, [installer.nsh](packaging/installer.nsh) closes a running app and keeps the data |
 | [spikes/](spikes/) | Phase 0 test code. The app does not use it. |
 
 All pages, including the Workspace, are in the MAS repository under `frontend/`.
 
 `npm test` compiles the app and runs its tests in about a minute. They start the real app, off screen, with made-up data and simulated agents. They need the `engine\` folder; set `MAS_DESKTOP_ENGINE` to use another one.
+
+`node tests/installed.mjs <older setup.exe> <newer setup.exe>` installs, uses, upgrades and removes a test build in about four minutes and leaves nothing behind. Make the two files with `packaging/build.py --name "MAS Desktop Test" --version 0.1.0 --out work\installer-test`, and again with a higher version. The app window appears on the screen meanwhile.
 
 `node tests/live-agent.mjs` lets a real Claude agent change a file that you have open with unsaved text. It uses one short run on your Claude subscription, so it is not part of `npm test`.
