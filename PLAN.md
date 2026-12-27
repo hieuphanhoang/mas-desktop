@@ -4,10 +4,10 @@ A Windows desktop app built on the existing MAS (`D:\AIStudio\multi-agents-syste
 
 | | |
 |---|---|
-| Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and waits for the Owner's review. |
+| Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and merged into `main` of `mas/` on 2026-12-27. Phases 2, 3 and 4 are being built. |
 | Agreed by | Claude Opus 5.6, Codex GPT-6.3 Astra, agy Gemini 4 Carbon (see [section 9](#9-how-the-three-reviewers-agreed)) |
 | Who builds it | Claude only for now. Codex and agy join as builders later, when the Owner says so |
-| Next step | The Owner decides: merge `feature/desktop-phase-1` into `main` of `mas/`, then start Phase 2 |
+| Next step | Phase 2, starting with the closed runs |
 
 ## 1. What you asked for, and where it lands
 
@@ -206,7 +206,7 @@ Sources: [Anthropic legal](https://code.claude.com/docs/en/legal-and-compliance)
 - For now Claude does all the work, in `mas/backend/` too, although the `mas/` roster gives that folder to Codex (Owner's decision, 2026-12-25). Codex and agy do not write, review or test this project's code.
 - Codex and agy are still started as test subjects: to prove that the app can run them as agents.
 - Claude reviews each change in a separate pass before it is committed. Changes in `mas/` are still logged in its `.handoff/`.
-- Installs, merges and pushes need the Owner's approval each time. For the Phase 0 and Phase 1 session the Owner allowed merges into `master` of this repository; `main` in `mas/` and every push still need approval.
+- The Owner allowed merges into `master` of this repository (2026-12-25) and into `main` of `mas/` (2026-12-27), so finished and tested phases are merged without asking until Phase 4 is done. Global installs, changes to the CLIs' own settings, runs billed to an API key and every push still need the Owner's approval. Phase 5 starts only when the Owner decides it.
 
 ## 8. Later, not planned yet
 
@@ -247,3 +247,4 @@ Claude wrote the first draft. Codex and agy checked it against the code without 
 | 2026-12-25 | A save locks and compares the file itself instead of relying on `ReplaceFileW`. Files with a second name (hard links) are read-only | `ReplaceFileW` overwrites a file that appears between its two internal renames: against a program that saved at the same moment it lost 132 of 1,100 versions. The new way lost none in the same race | `backend/tests/test_safe_save.py` in `mas/` |
 | 2026-12-25 | The encoding guess for old code pages checks first whether a text reads like everyday Korean, Chinese or Japanese | Without this, a short comment was often read in the wrong code page. A guess is still only a guess: you confirm it before you can edit | `backend/tests/test_textcodec.py` in `mas/` |
 | 2026-12-25 | Until the `mas/` branch is merged, the app runs from a second working copy of `mas/` in `engine/` | Your normal checkout stays on `main`, untouched | [README](README.md) |
+| 2026-12-27 | Phase 1 is merged into `main` of `mas/`, and Phases 2, 3 and 4 follow without a stop between them. The second working copy in `engine/` stays while they are built | The Owner's message: "do as you want until done the app" | Section 7, Working method |
