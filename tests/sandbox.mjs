@@ -21,7 +21,8 @@ if (!here) assert.ok(fs.existsSync(SANDBOX), "Windows Sandbox is not turned on, 
 fs.rmSync(WORK, { recursive: true, force: true, maxRetries: 10 });
 fs.mkdirSync(path.join(KIT, "setup"), { recursive: true });
 fs.mkdirSync(RESULTS);
-fs.copyFileSync(process.execPath, path.join(KIT, "node.exe"));
+fs.mkdirSync(path.join(KIT, "tools"));
+fs.copyFileSync(process.execPath, path.join(KIT, "tools/node.exe")); // not in the current folder of the test, where Windows would find it
 for (const name of ["app.mjs", "installed.mjs", "dialog.py", "make_project.py", "processes.py"]) {
   fs.mkdirSync(path.join(KIT, "tests"), { recursive: true });
   fs.copyFileSync(path.join(import.meta.dirname, name), path.join(KIT, "tests", name));
@@ -39,7 +40,7 @@ const inKit = (file) => {
 const test = `tests\\installed.mjs ${inKit(older)} ${inKit(newer)}`;
 
 if (here) {
-  const child = spawn(path.join(KIT, "node.exe"), test.split(" "), { cwd: KIT, stdio: "inherit", env: { ...process.env, MAS_DESKTOP_ENGINE: path.join(KIT, "engine") } });
+  const child = spawn(path.join(KIT, "tools/node.exe"), test.split(" "), { cwd: KIT, stdio: "inherit", env: { ...process.env, MAS_DESKTOP_ENGINE: path.join(KIT, "engine") } });
   process.exit(await new Promise((resolve) => child.once("exit", resolve)));
 }
 
@@ -52,7 +53,7 @@ dir /b C:\\Windows\\System32\\vcruntime140*.dll C:\\Windows\\System32\\msvcp140*
 robocopy C:\\kit-ro C:\\kit /E /NFL /NDL /NJH /NJS /NP > nul
 cd /d C:\\kit
 set MAS_DESKTOP_ENGINE=C:\\kit\\engine
-node.exe ${test} > %R%\\log.txt 2>&1
+tools\\node.exe ${test} > %R%\\log.txt 2>&1
 set CODE=%ERRORLEVEL%
 ${real ? `powershell -NoProfile -ExecutionPolicy Bypass -File C:\\kit\\look.ps1 "C:\\kit\\${inKit(real)}" > %R%\\look.txt 2>&1` : "rem"}
 echo %CODE%> %R%\\exit.txt
