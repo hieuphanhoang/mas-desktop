@@ -68,7 +68,10 @@ powershell -ExecutionPolicy Bypass -File scripts\make-shortcut.ps1
 
 - **First start.** If this computer already has MAS data, the app asks whether to use it, move it into the app's own folder, or start fresh. Nothing is changed before you answer.
 - **Workspace** is the first page: open a folder, find a file with Ctrl+P, read and edit it. Ctrl+S saves only while the file on disk is still the version you opened. If an agent changed it meanwhile, the app shows both versions and you choose. The MAS README (section 9) has the details.
-- **Agents only in folders you trust, for now.** Opening a folder runs nothing. But today a Claude or opencode agent that starts in a folder also starts programs which that folder brings along. Phase 2 fixes this first.
+- **Chat** (Ctrl+J, or Ctrl+L to add the selected lines) asks a model about the opened folder, through your Claude, ChatGPT or Google sign-in or an API key. It can read the folder but not change it. Each answer says which connection gave it.
+- **Connections** holds the sign-ins and API keys, **MCP servers** the extra tools that you approve and give to single agents.
+- **Folders of others.** Opening a folder runs nothing, and an agent that starts in it does not start the servers, hooks or plugins that the folder brings along. An agent that may run commands can still decide to run a program from the folder.
+- **After an update of a CLI** the app first tests the new version, for free and in up to a minute. Agents and chats wait for it.
 - **Closing the window** ends the app, unless agents are working. Then it goes on in the tray; open or quit it with the tray icon.
 - **Quit** lists the running work and lets you wait for it or stop it. Waiting tasks stay in their queues. Terminals you opened stay open.
 - **MAS already runs with the same data** (started with `mas web`): the app never joins it. It offers to stop it after its runs, or to go on in the browser.
@@ -101,4 +104,8 @@ All pages, including the Workspace, are in the MAS repository under `frontend/`.
 
 `node tests/installed.mjs <older setup.exe> <newer setup.exe>` installs, uses, upgrades and removes a test build in about four minutes and leaves nothing behind. Make the two files with `packaging/build.py --name "MAS Desktop Test" --version 0.1.0 --out work\installer-test`, and again with a higher version. The app window appears on the screen meanwhile.
 
-`node tests/live-agent.mjs` lets a real Claude agent change a file that you have open with unsaved text. It uses one short run on your Claude subscription, so it is not part of `npm test`.
+Three tests use real models and are not part of `npm test`. Each word after the name is one short run on that subscription:
+
+- `node tests/live-agent.mjs`: a Claude agent changes a file that you have open with unsaved text.
+- `node tests/live-chat.mjs claude codex agy ollama`: the same question about a `.c` file through each connection. `ollama` is free and needs Ollama with `qwen3.5:latest`.
+- `node tests/live-servers.mjs --send with:claude with:codex with:agy without:claude without:codex`: agents with and without an MCP server. Without `--send` it only sets everything up, which is free.

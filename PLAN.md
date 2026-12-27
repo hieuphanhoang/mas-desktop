@@ -4,10 +4,10 @@ A Windows desktop app built on the existing MAS (`D:\AIStudio\multi-agents-syste
 
 | | |
 |---|---|
-| Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and merged into `main` of `mas/` on 2026-12-27. Phases 2, 3 and 4 are being built. |
+| Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and merged into `main` of `mas/` on 2026-12-27. Phases 2 and 3 are done, 2026-12-27: chat and connections ([test](tests/live-chat.mjs)) and MCP servers ([test](tests/live-servers.mjs)) are proven with your subscriptions in the running app. Phase 4 is built, and its installer passes on this PC ([test](tests/installed.mjs)). Its "Done when" is **still open**: a clean Windows. |
 | Agreed by | Claude Opus 5.6, Codex GPT-6.3 Astra, agy Gemini 4 Carbon (see [section 9](#9-how-the-three-reviewers-agreed)) |
 | Who builds it | Claude only for now. Codex and agy join as builders later, when the Owner says so |
-| Next step | Phase 2, starting with the closed runs |
+| Next step | The Owner tries the app. Open: a test on a clean Windows, and one with a real API key of Anthropic, OpenAI or Google, which costs money. Phase 5 only when the Owner decides it |
 
 ## 1. What you asked for, and where it lands
 
@@ -118,7 +118,7 @@ These tests need a few short model runs on your subscriptions. You approve those
 - **Connections page:** finds `claude`, `codex`, `agy` and `opencode`, and shows version and sign-in state, with a button that opens the vendor's sign-in.
 - **API keys:** Anthropic, OpenAI, Google Gemini, and any OpenAI-compatible address (Ollama, LM Studio, OpenRouter). Add, test, replace, delete. The test says whether it costs anything.
 - **Clean separation:** each run receives only the key of its own connection; subscription runs receive none. Before each run the app checks which login the CLI will really use, and refuses to start if that is unclear or not the one you chose.
-- **Closed runs:** every agent starts with the options proven in Phase 0, so your global MCP servers and the project folder's own servers, hooks and addresses stay out. This comes first in Phase 2. Until then, set up agents only in folders you trust.
+- **Closed runs:** every agent starts with the options proven in Phase 0, so your global MCP servers and the project folder's own servers, hooks and addresses stay out.
 - **`agy` agents** in teams, next to Claude, Codex and opencode.
 - **Chat in the Workspace** through an API key or a subscription CLI. It can read the opened folder but not change it, and writes nothing into it.
 - **Add to chat:** attach a file or selected lines. The app shows exactly what will be sent.
@@ -142,7 +142,7 @@ These tests need a few short model runs on your subscriptions. You approve those
 - A `mas` command for the agents' own replies, so they need no Python or `uv` on the PC. Agents get a folder on their PATH that holds only `mas.exe`, so your own `uv` stays visible to them. The installer builds that `mas.exe` itself, because the usual one stops working after a move.
 - Finds your CLIs when started from the Start menu; uninstall keeps your data; database backup before every upgrade.
 
-*Done when:* install, upgrade and uninstall pass on a clean Windows.
+*Done when:* install, upgrade and uninstall pass on a clean Windows. (On 2026-12-27 they passed on this PC, in an environment without Python, Node and `uv` on PATH. A clean Windows is still to do.)
 
 ### Phase 5 - Public release (only when you decide)
 
@@ -190,7 +190,7 @@ Sources: [Anthropic legal](https://code.claude.com/docs/en/legal-and-compliance)
 **Runs**
 - Separate environments for agent runs, probes, team suggestions, terminals and MCP servers. Besides the API keys, remove `CLAUDE_CODE_OAUTH_TOKEN`, `GOOGLE_GENERATIVE_AI_API_KEY` and custom endpoints unless the connection needs them. `MAS_AGENT_TOKEN` never reaches an MCP server.
 - A connection is recorded in the MAS database, not in the project's shareable JSON.
-- Start options for every run, also when no server is chosen, because they protect the login too: [start commands](spikes/cli-login-mcp/RESULTS.md#start-commands-mas-must-use). In short: Claude `--strict-mcp-config --mcp-config --setting-sources user`; Codex `--ignore-user-config --disable apps --disable plugins` with `windows.sandbox` passed again; opencode its config content with the project's config switched off; agy the ACP `session/new` list. `recommended.py` runs again after every CLI update; a combination that fails it is disabled.
+- Start options for every run, also when no server is chosen, because they protect the login too: [start commands](spikes/cli-login-mcp/RESULTS.md#start-commands-mas-must-use). In short: Claude `--strict-mcp-config --mcp-config --setting-sources user`; Codex `--ignore-user-config --disable apps --disable plugins` with `windows.sandbox` passed again; opencode its config content with the project's config switched off; agy the ACP `session/new` list. MAS tests each installed version of `claude`, `codex` and `opencode` itself, without a model, in a folder full of traps (`mas check-clis`); a version that fails is not started.
 - The project's `AGENTS.md` is handed to Claude and opencode explicitly, because these options also switch off their own reading of it.
 - Login check just before each run: Claude's `initialize` answer before the prompt is sent; `codex login status` after removing `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN`; `opencode auth list` in the run's environment; `agy usage --json` with the run's config folder. The CLIs' status commands are not enough on their own.
 - Codex runs use `--no-subagents`; the setting `features.multi_agent=false` that MAS passes today no longer removes the subagent tools.
@@ -248,3 +248,9 @@ Claude wrote the first draft. Codex and agy checked it against the code without 
 | 2026-12-25 | The encoding guess for old code pages checks first whether a text reads like everyday Korean, Chinese or Japanese | Without this, a short comment was often read in the wrong code page. A guess is still only a guess: you confirm it before you can edit | `backend/tests/test_textcodec.py` in `mas/` |
 | 2026-12-25 | Until the `mas/` branch is merged, the app runs from a second working copy of `mas/` in `engine/` | Your normal checkout stays on `main`, untouched | [README](README.md) |
 | 2026-12-27 | Phase 1 is merged into `main` of `mas/`, and Phases 2, 3 and 4 follow without a stop between them. The second working copy in `engine/` stays while they are built | The Owner's message: "do as you want until done the app" | Section 7, Working method |
+| 2026-12-27 | Phases 2, 3 and 4 were built side by side and merged together | You asked for parallel work. The parts share one contract, so one merge was simpler than three | [README](README.md), `docs/contract/` in `mas/` |
+| 2026-12-27 | MAS tests each CLI version itself before it uses it, instead of the script `recommended.py` | A script that somebody must remember to run after an update protects nobody. The new test closed three holes in how MAS started opencode | `closed_check.py` and `mas check-clis` in `mas/` |
+| 2026-12-27 | Chat with an API key talks to the providers over plain HTTPS, without their SDKs | Four providers would mean three more large packages in the installer. MAS needs only streaming text and file reading | `vendor_http.py` in `mas/` |
+| 2026-12-27 | `agy` never starts inside the project folder. MAS answers each of its permission questions, so an `agy` agent can read, edit and reply, but not build or test | A folder's plugins could otherwise start programs. MAS cannot check a free command well enough to allow it | `backend/tests/test_agy.py` in `mas/` |
+| 2026-12-27 | Phase 4 stays open until the installer is tested on a clean Windows. The rest of it is built and merged | Windows Sandbox is off on this PC, and turning it on needs your approval | [installed.mjs](tests/installed.mjs) |
+| 2026-12-27 | The engine's database connection no longer reuses prepared statements | A test failed once because two threads got each other's rows. Only the test read from a second thread, but the mistake would have been silent | `test_two_threads_never_read_each_others_rows` in `mas/` |
