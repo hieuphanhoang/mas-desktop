@@ -104,6 +104,8 @@ All pages, including the Workspace, are in the MAS repository under `frontend/`.
 
 `node tests/installed.mjs <older setup.exe> <newer setup.exe>` installs, uses, upgrades and removes a test build in about four minutes and leaves nothing behind. Make the two files with `packaging/build.py --name "MAS Desktop Test" --version 0.1.0 --out work\installer-test`, and again with a higher version. The app window appears on the screen meanwhile.
 
+`node tests/sandbox.mjs <older setup.exe> <newer setup.exe> work\installer\mas-desktop-setup-<version>.exe` runs the same test on a clean Windows, in Windows Sandbox, and takes a picture of what Windows says about the downloaded real installer. Windows Sandbox must be turned on (needs Windows Pro, administrator rights and a restart). It brings its own Node and Python, which the sandbox does not install.
+
 Three tests use real models and are not part of `npm test`. Each word after the name is one short run on that subscription:
 
 - `node tests/live-agent.mjs`: a Claude agent changes a file that you have open with unsaved text.

@@ -190,7 +190,7 @@ try {
   assert.ok(fs.existsSync(path.join(DATA, "state/registry.sqlite3")));
   assert.ok(fs.readFileSync(path.join(root, "src/main.c"), "utf8").includes("edited in the installed app"));
   step(`uninstalled: no files, Start menu entry or registry keys are left; the data is\n        "${told.text.replaceAll(/\s+/g, " ")}"`);
-  console.log(`\nPASS on Windows ${os.release()} with an emptied environment. This is not a clean Windows.`);
+  console.log(`\nPASS on Windows ${os.release()} ${process.env.USERNAME === "WDAGUtilityAccount" ? "in Windows Sandbox, a clean Windows" : "with an emptied environment. This is not a clean Windows"}.`);
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
