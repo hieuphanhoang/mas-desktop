@@ -147,6 +147,23 @@ describe("app", { concurrency: 6 }, () => {
     assert.equal(await again.ended(), 0);
   });
 
+  it("the installer can ask the app to quit, and a working agent is still asked about", async ({ folder, app }) => {
+    const idle = await app().spawn("--quit-for-update"); // nothing runs, so there is nothing to end
+    assert.equal(await idle.ended(), 0);
+    assert.deepEqual([idle.log(), idle.stub("shown")], [[], []]);
+
+    const one = await app({ MAS_DESKTOP_ENGINE_ARGS: SLOW }).start();
+    await startRun(one, await team(one, path.join(folder, "project")));
+    one.answer(["still working. Quit", "Do not quit"]);
+    const ask = async () => assert.equal(await (await app().spawn("--quit-for-update")).ended(), 0);
+    await ask();
+    await until("the answer", () => one.log().some((e) => e.event === "answer" && e.answer === "stay"));
+    assert.equal(one.child.exitCode, null);
+    one.answer(["still working. Quit", "Quit when they finish"]);
+    await ask();
+    assert.equal(await one.ended(), 0);
+  });
+
   it("quit can stop a working agent and leaves nothing unknown", async ({ folder, app }) => {
     const one = await app({ MAS_DESKTOP_ENGINE_ARGS: SLOW }).start();
     const ids = await team(one, path.join(folder, "project"));
@@ -161,6 +178,33 @@ describe("app", { concurrency: 6 }, () => {
     assert.deepEqual([status.state, status.queue_paused], ["idle", false]);
     again.command("close");
     assert.equal(await again.ended(), 0);
+  });
+
+  it("quit counts a chat that is still answering, and can wait for it or stop it", async ({ folder, app }) => {
+    const one = await app({ MAS_DESKTOP_ENGINE_ARGS: SLOW }).start();
+    const { url, project } = await team(one, path.join(folder, "project"));
+    const { body: { config } } = await one.api("GET", url);
+    const chats = `/projects/${project}/folders/${config.folders[0].id}/chats`;
+    const last = async (at, chat) => (await at.api("GET", `${chats}/${chat}`)).body.messages.at(-1);
+    const quitWhileAnswering = async (at, choice) => {
+      const { body: chat } = await at.api("POST", chats, { connection_id: "claude", model: "haiku" });
+      assert.equal((await at.api("POST", `${chats}/${chat.chat_id}/messages`, { text: "Which pins?" })).status, 202);
+      assert.equal((await last(at, chat.chat_id)).state, "running");
+      at.answer(["1 chat is still working. Quit", choice]);
+      await at.page.evaluate(() => window.masDesktop.quit());
+      assert.equal(await at.ended(), 0);
+      assert.match(at.dialogs()[0].detail, /Chat ".+" in project, since/);
+      return chat.chat_id;
+    };
+    const first = await quitWhileAnswering(one, "Quit when they finish");
+    const again = await app({ MAS_DESKTOP_ENGINE_ARGS: SLOW }).start(), done = await last(again, first);
+    assert.equal(done.state, "done");
+    assert.match(done.text, /simulated answer/);
+    const second = await quitWhileAnswering(again, "Stop them and quit");
+    const third = await app().start(), stopped = await last(third, second);
+    assert.deepEqual([stopped.state, stopped.reason.code], ["failed", "interrupted"]);
+    third.command("close");
+    assert.equal(await third.ended(), 0);
   });
 
   it("unsaved text stops a quit until the Owner decides", async ({ app }) => {

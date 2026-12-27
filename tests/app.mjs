@@ -60,13 +60,13 @@ export class App {
   command(name) { fs.writeFileSync(path.join(this.data, "command.json"), JSON.stringify({ id: (this.commands = (this.commands ?? 0) + 1), name })); }
 
   /** Starts the process only. */
-  async spawn() {
+  async spawn(...args) {
     this.logFrom = lines(path.join(this.data, "logs/desktop.log")).length;
     this.stubFrom = lines(path.join(this.data, "stub.jsonl")).length;
     fs.rmSync(path.join(this.data, "command.json"), { force: true });
     this.commands = 0;
     this.debug = await freePort();
-    this.child = spawn(ELECTRON, ["-r", path.join(import.meta.dirname, "stub.cjs"), `--remote-debugging-port=${this.debug}`, APP], {
+    this.child = spawn(ELECTRON, ["-r", path.join(import.meta.dirname, "stub.cjs"), `--remote-debugging-port=${this.debug}`, APP, ...args], {
       stdio: "ignore",
       env: { ...process.env, MAS_DESKTOP_DATA: this.data, MAS_DESKTOP_ENGINE: ENGINE, MAS_DESKTOP_EXISTING: "[]",
         MAS_DESKTOP_ENGINE_ARGS: JSON.stringify(["--fake-adapter", "--fake-delay", "0.3"]), ...this.env },
@@ -168,7 +168,7 @@ export async function withProject(folder, app, env, before = async () => undefin
   return { one, ui: new Workspace(one.page), root, files, extra };
 }
 
-class Workspace {
+export class Workspace {
   constructor(page) { this.page = page; }
   get panel() { return this.page.locator(".file--on"); }
   get text() { return this.panel.locator(".cm-content").first(); }
