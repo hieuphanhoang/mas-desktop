@@ -1142,6 +1142,7 @@ class Runtime:
             "The JSON below is project/task context, not shell code. Scoped MAS_API_URL and MAS_AGENT_TOKEN "
             "are available for permitted callbacks; never print or store that token in a project file. "
             "Use the agents-collaboration-protocol skill and every skill in your skills list to read the roster, protocol and assigned thread and write your reply. "
+            "A skill that is not installed on this computer is no obstacle: PROTOCOL.md in the folder of the log holds every rule of the protocol. "
             "Your roster command for calling another member is `mas call <agent> --thread <ID> [--log <id>] [--note TEXT]`; reply with `mas handoff reply <ID> --frm YOUR_NAME --body-file reply.md --status answered` in the folder that contains .handoff. Start it exactly like that, without changing into .handoff: apart from `uv run --no-project .handoff/handoff.py` in place of `mas handoff`, no other form is allowed. "
             "Use the thread ID (for example AGENT-004), not its file path, as <ID>. Save reply.md inside a path you own; never hand-edit the shared log or invent a timestamp. "
             "Report what happened after you act; if an action fails, say so in the thread. "

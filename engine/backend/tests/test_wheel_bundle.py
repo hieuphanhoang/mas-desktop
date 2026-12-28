@@ -19,6 +19,18 @@ def _load_build_backend():
     return module
 
 
+def test_the_skill_comes_along_whole_and_matches_the_log_tool():
+    bundled = BACKEND_ROOT / "src/mas_backend/_bundled"
+    skill = bundled / "skills/agents-collaboration-protocol"
+    def text(path):
+        return path.read_bytes().replace(b"\r\n", b"\n")
+    for name in json.loads((bundled / "handoff/manifest.json").read_text(encoding="utf-8"))["files"]:
+        place = "scripts" if name.endswith(".py") else "assets" if ".template." in name else "references"
+        assert text(skill / place / name.replace("PROTOCOL.md", "protocol.md")) == text(bundled / "handoff" / name), name
+    for name in ("SKILL.md", "README.md", "LICENSE", "references/git.md", "references/onboarding.md", "references/task-fit.md"):
+        assert text(skill / name).strip(), name
+
+
 @pytest.mark.parametrize("eol", [b"\n", b"\r\n"], ids=["lf", "crlf"])
 def test_wheel_contains_verified_bundled_handoff_assets(tmp_path, monkeypatch, eol):
     bb = _load_build_backend()

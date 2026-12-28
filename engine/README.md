@@ -40,10 +40,11 @@ the agents, and answering them.
   Ollama). MAS passes no API key from your environment on to an agent
 - To open an agent's session yourself from the web page: PowerShell on Windows, **tmux** on macOS
   and Linux
-- The **agents-collaboration-protocol** skill where your agent tools load skills from
-  (`~/.claude/skills/` for Claude Code, `~/.agents/skills/` for Codex; on Windows `~` is
-  `%USERPROFILE%`). MAS tells each agent to use it. The log files and the `handoff.py` tool that
-  a project needs come with MAS.
+- Optional: the **agents-collaboration-protocol** skill. MAS puts its rules (`PROTOCOL.md`) and its
+  `handoff.py` tool into every project's log, so agents work without it. To use the skill outside MAS
+  too, copy `backend/src/mas_backend/_bundled/skills/agents-collaboration-protocol` to where your agent
+  tools load skills from (`~/.claude/skills/` for Claude Code, `~/.agents/skills/` for Codex; on
+  Windows `~` is `%USERPROFILE%`).
 
 Day-to-day use so far has been on Windows. The macOS and Linux parts are covered by automated tests
 that simulate those systems.

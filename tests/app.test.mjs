@@ -141,6 +141,7 @@ describe("app", { concurrency: 6 }, () => {
     const call = await startRun(one, ids);
     one.command("close");
     await until("hidden", () => one.stub("hidden").length === 1);
+    await until("the notice", () => one.stub("balloon").length > 0); // it comes just after the window is hidden
     assert.equal(one.stub("balloon").length, 1);
     assert.equal((await one.page.evaluate(() => window.masDesktop.engineStatus())).state, "running");
 

@@ -4,9 +4,29 @@ A Windows app to open folders, read and edit files, chat with AI models, and run
 
 There are two ways to run it: install it with the [installer](#installer), or start it [from this folder](#from-this-folder).
 
+## On another PC
+
+It needs 64-bit Windows 10 or 11, and nothing from the PC where the app was built.
+
+1. Download `mas-desktop-setup-<version>.exe` from [Releases](https://github.com/hieuphanhoang/mas-desktop/releases) (sign in to GitHub first while the repository is private). Compare its SHA-256 with the one in the release: `Get-FileHash <file>`.
+2. Start it. Windows warns, because the file is not signed; see [Installer](#installer).
+3. Opening folders, reading and editing files work at once. For chats, add an API key on the **Connections** page, or install one of the programs below and sign in there.
+
+Agents need the program of their vendor. The app does not contain these programs: each has its own licence, updates and sign-in. Install only the ones you want, in PowerShell, and then start the app again:
+
+| Program | For | Command |
+|---|---|---|
+| Claude Code | Claude agents and chats | `irm https://claude.ai/install.ps1 \| iex` |
+| Codex | ChatGPT agents and chats | `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 \| iex"` |
+| agy | Google agents and chats | `irm https://antigravity.google/cli/install.ps1 \| iex` |
+| opencode 1.x | Agents with other models | `npm install -g opencode-ai@1` (needs Node) |
+| Git | The review pages | `winget install --id Git.Git -e --source winget` |
+
+Sign-ins, API keys, projects and the MAS data stay on the PC where they were made. Agents need no skill or other file from another PC: the rules and the tool of their shared log come with the app.
+
 ## Installer
 
-Start `mas-desktop-setup-<version>.exe`. It installs for your Windows account only, without administrator rights, into `%LOCALAPPDATA%\Programs\mas-desktop` (about 380 MB), adds a Start menu entry and starts the app. This takes about half a minute. The PC needs no Python, Node or `uv`. You still need the agent programs you want to use (`claude`, `codex`, `agy` or `opencode`), and Git for the review pages.
+Start `mas-desktop-setup-<version>.exe`. It installs for your Windows account only, without administrator rights, into `%LOCALAPPDATA%\Programs\mas-desktop` (about 380 MB), adds a Start menu entry and starts the app. This takes about half a minute. The PC needs no Python, Node or `uv`. Agents need [the programs of their vendors](#on-another-pc).
 
 - **Windows warns, because the installer is not signed.** "Windows protected your PC" appears: choose *More info*, then *Run anyway*, only if you built the file yourself or its SHA-256 matches the one you were given (`Get-FileHash <file>`). Where Smart App Control is on, Windows may block the app without such a choice.
 - **Another version:** start its installer over the old one. An open app is asked to quit first, with its usual question about working agents; the installer never ends it by force. The first start of the new version copies the database into `registry-backups` in the data folder. An older version does not start on data that a newer one has used, and says how to go back.
