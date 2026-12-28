@@ -54,7 +54,7 @@ that simulate those systems.
 
 ### From a checkout
 
-From the repository root:
+From the folder of this file:
 
 ```sh
 uv sync --project backend --python 3.12   # backend and its pinned dependencies into backend/.venv
@@ -559,7 +559,7 @@ or delete files.
 - One computer only in this version. A Gemini CLI adapter (Gemini models already work through
   opencode), scheduled rituals (for example a weekly review) and cross-folder write leases are
   planned.
-- MAS Desktop, a window with a Workspace around this same service, is developed in its own repository.
+- MAS Desktop, a window with a Workspace around this same service, is in the folder above this one.
   It starts the service with `mas serve --shell` (see `docs/contract/README.md`).
 
 ---
@@ -584,4 +584,4 @@ npm --prefix frontend run gen:api               # regenerate API types after a c
 For the hot-reload page, put `{"dev_allowed_origins": ["http://127.0.0.1:5173"]}` in the settings file,
 run `mas serve`, and open `http://127.0.0.1:5173/#start=...` with the code that `mas serve` prints.
 
-This repository is developed by AI agents working with the same protocol; `AGENTS.md` holds their notes.
+MAS was developed by AI agents working with the same protocol; `AGENTS.md` holds their notes.

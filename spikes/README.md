@@ -11,3 +11,5 @@ Throwaway code that proves the risky parts of [PLAN.md](../PLAN.md) section 5. T
 | [cli-login-mcp/](cli-login-mcp/) | Which login pays, MCP isolation (Claude, Codex, opencode) | see its `RESULTS.md` |
 
 `npm install` and `node node_modules/electron/install.js` in the repository root come first. Engine copies, bundles and work folders are git-ignored.
+
+This is a record, not part of the app. `shell/setup.sh` and `packaging/build_bundle.py` worked on the separate MAS repository of that time (commit `80c7c61`), which is not in this repository.

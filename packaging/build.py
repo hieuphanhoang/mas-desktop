@@ -1,16 +1,16 @@
-"""Build the installer of MAS Desktop from clean copies of both repositories.
+"""Build the installer of MAS Desktop from a clean copy of this repository.
 
-    uv run --no-project packaging/build.py --mas <MAS repository>
+    uv run --no-project packaging/build.py
 
 It needs git, Node 24 and uv, and on the first run the internet. The PC that installs the result needs
-none of them. Both repositories are only read (`git archive`): changes that are not committed are not
-in the installer. Everything it downloads or builds goes below --work and --out.
+none of them. The repository is only read (`git archive`): changes that are not committed are not in the
+installer. Everything it downloads or builds goes below --work and --out.
 
 The engine inside the installed app (resources/engine):
 
     python/python.exe    a standalone CPython with the MAS wheel and its locked packages
     bin/mas.exe          the only thing agents get on their PATH; it finds Python relative to itself
-    bundle.json          versions and commits; the engine reads engine_commit
+    bundle.json          versions and the commit; the engine reads engine_commit
     licenses/            the licence texts of everything in it
 
 Standard library only.
@@ -100,7 +100,7 @@ def same_version(mas, app, wanted):
     engine = tomllib.loads(text)["project"]["version"]
     window = json.loads((app / "package.json").read_text(encoding="utf-8"))["version"]
     if not wanted and engine != window:
-        raise SystemExit(f"MAS is {engine} but MAS Desktop is {window}. Give both the same version, or use --version.")
+        raise SystemExit(f"engine/backend/pyproject.toml has version {engine}, but package.json has {window}. Give both the same version, or use --version.")
     version = wanted or engine
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise SystemExit(f"{version!r} is not a version like 1.2.3.")
@@ -246,14 +246,12 @@ def build_engine(mas, source_python, uv, engine, work, env, info):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--mas", type=Path, required=True, help="MAS repository")
-    parser.add_argument("--mas-ref", default="HEAD")
     parser.add_argument("--app", type=Path, default=APP, help="MAS Desktop repository (default: the one of this script)")
-    parser.add_argument("--app-ref", default="HEAD")
+    parser.add_argument("--app-ref", default="HEAD", help="Commit, branch or tag to build (default: HEAD)")
     parser.add_argument("--out", type=Path, default=APP / "work/installer", help="Gets the installer and its hashes (default: work/installer)")
     parser.add_argument("--work", type=Path, default=APP / "work/package", help="Copies, caches and downloads (default: work/package)")
     parser.add_argument("--name", default="MAS Desktop", help="Another product name gives an app with its own folders, for tests")
-    parser.add_argument("--version", help="Default: the version in both repositories")
+    parser.add_argument("--version", help="Default: the version in package.json and engine/backend/pyproject.toml")
     parser.add_argument("--python", type=Path, help=f"Folder of a standalone CPython (default: uv downloads {PYTHON})")
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9]+( [A-Za-z0-9]+)*", args.name):
@@ -268,12 +266,13 @@ def main():
                UV_PYTHON_INSTALL_BIN="0", UV_PYTHON_INSTALL_REGISTRY="0", UV_NO_CONFIG="1", electron_config_cache=str(cache / "electron"),
                ELECTRON_BUILDER_CACHE=str(cache / "electron-builder"), CSC_IDENTITY_AUTO_DISCOVERY="false")
 
-    mas, app, engine = work / "mas", work / "app", work / "engine"
-    for folder in (mas, app, engine):
+    mas, app, engine = work / "mas", work / "app", work / "engine"  # the engine's source, the window's, and the built engine
+    for folder in (app, engine):
         folder.mkdir()
-    info = dict(engine_commit=export_tree(args.mas, args.mas_ref, mas), app_commit=export_tree(args.app, args.app_ref, app))
+    info = dict(engine_commit=export_tree(args.app, args.app_ref, app))
+    shutil.move(app / "engine", mas)
     info["version"] = version = same_version(mas, app, args.version)
-    print(f"[1] {args.name} {version}: MAS {info['engine_commit'][:12]}, app {info['app_commit'][:12]}")
+    print(f"[1] {args.name} {version}: commit {info['engine_commit'][:12]}")
 
     source_python = args.python.resolve() if args.python else None
     if not source_python:
