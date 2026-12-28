@@ -63,7 +63,8 @@ export function FileView({ tab, folder, shown, goal, onOpen, onChat, onMenu }: {
 
   /** Another encoding means reading the file again, so unsaved edits are asked about first. */
   const [asking, setAsking] = useState<{ encoding?: TextEncoding } | null>(null);
-  const choose = (encoding?: TextEncoding) => (s.dirty ? setAsking({ encoding }) : void file.open(encoding));
+  const choose = (encoding?: TextEncoding) => (file.get().dirty ? setAsking({ encoding }) : readAgain(encoding));
+  const readAgain = (encoding?: TextEncoding) => void file.open(encoding, () => choose(encoding));
 
   const goToPlace = (line: number, column: number) => {
     flushSync(() => {
@@ -111,7 +112,7 @@ export function FileView({ tab, folder, shown, goal, onOpen, onChat, onMenu }: {
           <p>{asking.encoding ? `To show the text as ${ENCODINGS[asking.encoding]}` : "To detect the encoding"}, MAS reads the file again from disk. Your unsaved edits would be lost.</p>
           <div className="row">
             <Button variant="primary" onClick={() => setAsking(null)}>Keep my edits</Button>
-            <Button variant="danger" onClick={() => { setAsking(null); void file.open(asking.encoding); }}>Discard them and read again</Button>
+            <Button variant="danger" onClick={() => { setAsking(null); readAgain(asking.encoding); }}>Discard them and read again</Button>
           </div>
         </Dialog>
       )}

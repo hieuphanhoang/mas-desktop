@@ -1,6 +1,7 @@
 // What the Workspace shows: the open folders, the tabs, and how they are shown. This browser remembers it
 // as references only; the text of a file is never stored here.
 import { useSyncExternalStore } from "react";
+import { onDatabase } from "../api/client";
 import { fileKey, folderKey, type FileRef, type FolderRef, type TextEncoding } from "../api/types";
 import { baseName, dirName } from "./fileFacts";
 
@@ -21,6 +22,8 @@ export interface Workspace {
   expanded: string[];
   treeWidth: number;
   showHidden: boolean;
+  /** The database that the ids are from. */
+  database?: string;
 }
 
 const KEY = "mas.workspace.v1";
@@ -43,6 +46,7 @@ function read(): Workspace {
       expanded: list<string>(v.expanded, (k) => text(k)),
       treeWidth: typeof v.treeWidth === "number" ? v.treeWidth : TREE_DEFAULT,
       showHidden: v.showHidden === true,
+      database: text(v.database) ? (v.database as string) : undefined,
     };
   } catch {
     return NOTHING;
@@ -65,6 +69,11 @@ function change(next: Partial<Workspace>) {
   }
   listeners.forEach((l) => l());
 }
+
+onDatabase((id) => {
+  const { database, treeWidth, showHidden } = current();
+  if (database !== id) change({ ...NOTHING, treeWidth, showHidden, database: id });
+});
 
 export const useWorkspace = () => useSyncExternalStore(subscribe, current);
 /** For tests: read the stored view again, as after a restart. */

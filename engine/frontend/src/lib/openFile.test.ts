@@ -143,6 +143,22 @@ test("a reload that finds unsaved edits shows both versions instead", async () =
   expect(file.get().compare?.content).toBe("b\n");
 });
 
+test("what is typed while the file is read with another encoding stays, with its Undo", async () => {
+  const { file } = await opened({ "src/main.c": { content: "a\n" } });
+  const edited = vi.fn();
+  const again = file.open("windows-1252", edited);
+  type(file, 0, "x");
+  expect(await again).toBe(false);
+  expect(edited).toHaveBeenCalledOnce();
+  expect(file.text()).toBe("xa\n");
+  expect(file.get()).toMatchObject({ dirty: true, doc: { encoding: "utf-8" } });
+  undo(file.view!);
+  expect(file.text()).toBe("a\n");
+  expect(await file.open("windows-1252", edited)).toBe(true);
+  expect(file.get().doc?.encoding).toBe("windows-1252");
+  expect(edited).toHaveBeenCalledOnce();
+});
+
 test("the same text on disk needs no choice", async () => {
   const disk: Record<string, DiskFile> = { "src/main.c": { content: "a\n" } };
   const { file } = await opened(disk);
@@ -171,6 +187,21 @@ test("a file that cannot be read for a moment is not called changed", async () =
   file.seen({ path: ref.path, exists: true, digest: null, writers }, performance.now());
   expect(isChanged(file.get())).toBe(false);
   expect(file.get().disk).toEqual({ exists: true, digest: digestOf("a\n"), writers });
+});
+
+test("only several checks in a row without an answer are said, until the version is known again", async () => {
+  const { file } = await opened({ "src/main.c": { content: "a\n" } });
+  const check = (digest: string | null) => {
+    file.seen({ path: ref.path, exists: true, digest, writers: [] }, performance.now());
+    return file.get().unsure;
+  };
+  const known = digestOf("a\n");
+  expect([null, null, known, null, null, null, null, known].map(check)).toEqual([false, false, false, false, false, true, true, false]);
+  [null, null, null].forEach(check);
+  type(file, 0, "x");
+  expect(await file.save()).toBe(true);
+  expect(file.get().unsure).toBe(false);
+  expect(check(null)).toBe(false);
 });
 
 test("a save of a deleted file, a busy file or without an answer keeps the text", async () => {

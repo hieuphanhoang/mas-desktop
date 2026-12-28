@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MAS slice-1 API
-  version: 0.10.0
+  version: 0.10.1
   description: |
     One local machine, loopback
     only, no login screen. GET /session opens an Owner session (HttpOnly
@@ -91,10 +91,17 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [csrf_token, expires_at]
+                required: [csrf_token, expires_at, database_id]
                 properties:
                   csrf_token: {type: string, minLength: 32, maxLength: 256}
                   expires_at: {$ref: '#/components/schemas/Timestamp'}
+                  database_id:
+                    type: string
+                    minLength: 1
+                    maxLength: 128
+                    description: >-
+                      Which database this is. Project, folder and chat ids are only unique
+                      within it, so a page keeps what it remembers together with this id.
         default: {$ref: '#/components/responses/Error'}
   /health:
     get:

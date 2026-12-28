@@ -56,6 +56,14 @@ def test_session_needs_a_proof(app):
     assert cookie.encode() not in database and token.encode() not in database
 
 
+def test_a_database_keeps_its_id_and_no_two_have_the_same(app, tmp_path):
+    with TestClient(app, base_url="http://127.0.0.1:8766") as client:
+        opened = client.get(SESSION, headers={"X-MAS-Start-Token": app.state.owner.start_token()})
+        contract_response(opened, "/session")
+    known = opened.json()["database_id"]
+    assert Store(app.state.store.directory).database_id == known != Store(tmp_path / "another").database_id
+
+
 def test_unused_start_tokens_are_limited(app):
     owner = app.state.owner
     tokens = [owner.start_token() for _ in range(MAX_START_TOKENS + 1)]

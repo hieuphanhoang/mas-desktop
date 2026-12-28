@@ -19,10 +19,14 @@ export interface FileSnapshot {
   problem: { of: "read" | "save"; error: unknown } | null;
   /** The file on disk as last seen. */
   disk: Omit<FileState, "path"> | null;
+  /** Several checks in a row could not tell which version is on disk. */
+  unsure: boolean;
   /** A newer version on disk, shown beside the text until the Owner chose between them. */
   compare: FileDocument | null;
 }
-const UNREAD: FileSnapshot = { doc: null, dirty: false, saving: false, problem: null, disk: null, compare: null };
+const UNREAD: FileSnapshot = { doc: null, dirty: false, saving: false, problem: null, disk: null, unsure: false, compare: null };
+/** A program that writes a file holds it for a moment. Only after this many checks without an answer is it said. */
+const UNSURE_AFTER = 3;
 
 export const isGone = (s: FileSnapshot) => s.disk?.exists === false;
 export const isChanged = (s: FileSnapshot) => !!s.doc && !!s.disk?.exists && s.disk.digest !== s.doc.digest;
@@ -48,6 +52,8 @@ export class OpenFile {
   /** The newest read; the answer of an older one, or of a closed file, no longer counts. */
   private turn = 0;
   private settledAt = 0;
+  /** Checks in a row without a digest. */
+  private unanswered = 0;
 
   constructor(readonly ref: FileRef) {}
 
@@ -111,10 +117,16 @@ export class OpenFile {
   }
 
   /** Reads the file for the first time, or again with another encoding (undefined: detect it). The text
-   *  starts over, so the caller asks first when there are unsaved edits. */
-  async open(encoding?: TextEncoding): Promise<boolean> {
+   *  starts over, so the caller asks first when there are unsaved edits. When something was typed while the
+   *  file was read, the text stays as it is and onEdited is called instead. */
+  async open(encoding?: TextEncoding, onEdited?: () => void): Promise<boolean> {
+    const before = this.view?.state.doc;
     const doc = await this.read(encoding);
     if (!doc) return false;
+    if (before && this.view && !this.view.state.doc.eq(before)) {
+      onEdited?.();
+      return false;
+    }
     this.start(doc);
     return true;
   }
@@ -184,7 +196,8 @@ export class OpenFile {
       this.view.dispatch({ effects: this.readOnly.reconfigure(EditorState.readOnly.of(doc.read_only_reason !== null)) });
     }
     this.settledAt = performance.now();
-    this.set({ doc, dirty: false, problem: null, compare: null, disk: { exists: true, digest: doc.digest, writers: doc.writers } });
+    this.unanswered = 0;
+    this.set({ doc, unsure: false, dirty: false, problem: null, compare: null, disk: { exists: true, digest: doc.digest, writers: doc.writers } });
     this.readers.forEach((r) => r());
   }
 
@@ -234,7 +247,8 @@ export class OpenFile {
       this.base = { text: content, lines: sent, eol: base.eol };
       this.changes = dirty ? this.since : ChangeSet.empty(sent.length);
       this.settledAt = performance.now();
-      this.set({ doc: { ...target, ...saved }, dirty, compare: null, disk: { exists: true, digest: saved.digest, writers: this.now.disk?.writers ?? [] } });
+      this.unanswered = 0;
+      this.set({ doc: { ...target, ...saved }, unsure: false, dirty, compare: null, disk: { exists: true, digest: saved.digest, writers: this.now.disk?.writers ?? [] } });
       return true;
     } catch (error) {
       const current = error instanceof ApiError ? (error.body as unknown as SaveConflict | null)?.current : undefined;
@@ -257,8 +271,11 @@ export class OpenFile {
     const { doc, disk, saving } = this.now;
     if (!doc || !disk || saving || askedAt < this.settledAt) return;
     // Without a digest the version is unknown: a program holds the file, or it is too large now. A save finds out.
-    const next = exists && !digest && doc.digest ? { ...disk, writers } : { exists, digest, writers };
-    if (JSON.stringify(next) !== JSON.stringify(disk)) this.set({ disk: next });
+    const unknown = exists && !digest && !!doc.digest;
+    const next = unknown ? { ...disk, writers } : { exists, digest, writers };
+    this.unanswered = unknown ? this.unanswered + 1 : 0;
+    const unsure = this.unanswered >= UNSURE_AFTER;
+    if (unsure !== this.now.unsure || JSON.stringify(next) !== JSON.stringify(disk)) this.set({ disk: next, unsure });
   }
 
   /** Selects one character of the text. Lines and columns start at 1 and count as the editor does. */
