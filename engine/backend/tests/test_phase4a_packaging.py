@@ -87,7 +87,7 @@ def release(tmp_path_factory):
     result = subprocess.run([sys.executable, "-B", str(repo / "scripts/build_release.py"), "--skip-frontend-build",
                              "--out-dir", str(root / "out")], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert sorted(p.name for p in bundled.iterdir()) == before == ["handoff"]
+    assert sorted(p.name for p in bundled.iterdir()) == before == ["handoff", "skills"]
     wheels = list((root / "out").glob("*.whl"))
     assert len(wheels) == 1
     return SimpleNamespace(root=root, repo=repo, bundled=bundled, wheel=wheels[0])
@@ -125,7 +125,7 @@ def test_failed_release_build_also_cleans_up(release):
     finally:
         source.write_bytes(original)
     assert result.returncode != 0
-    assert [p.name for p in release.bundled.iterdir()] == ["handoff"]
+    assert sorted(p.name for p in release.bundled.iterdir()) == ["handoff", "skills"]
 
 
 def test_build_backend_rejects_bad_staging(release, tmp_path, monkeypatch):

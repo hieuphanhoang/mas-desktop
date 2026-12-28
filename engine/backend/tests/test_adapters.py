@@ -242,6 +242,7 @@ def test_runtime_start_resume_one_session_and_no_fake_identity(
         assert rows[0]["argv"][rows[0]["argv"].index("--name") + 1] == label
         assert "--name" not in rows[1]["argv"]
     assert "Use the agents-collaboration-protocol skill and every skill in your skills list" in prompt
+    assert "PROTOCOL.md in the folder of the log holds every rule of the protocol" in prompt  # another PC has no such skill
     assert "roster command for calling another member is `mas call <agent> --thread <ID>" in prompt
     assert "reply with `mas handoff reply <ID> --frm YOUR_NAME --body-file reply.md --status answered`" in prompt
 
