@@ -5,9 +5,11 @@
 
 Var masInUse
 Var masTries
-Var masTarget
-Var masLength
-Var masPart
+!ifndef BUILD_UNINSTALLER
+  Var masTarget
+  Var masLength
+  Var masPart
+!endif
 
 ; Windows opens the file of a running program for reading only.
 !macro masCheckFile FILE
