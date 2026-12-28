@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 import signal
 import subprocess
+import tempfile
 import uuid
 
 from .closed_runs import (NO_SERVERS, claude_notes, claude_options, codex_options, codex_terminal_options, own_folder,
@@ -102,6 +103,11 @@ def clean_environment(extra=None):
     return env
 
 
+def uv_cache(cwd, harness):
+    """In the project, but Codex protects .agents against its own commands. It may write in the folder for temporary files."""
+    return str(Path(tempfile.gettempdir()) / "mas-uv-cache" if harness == "codex" else Path(cwd) / ".agents/mas/uv-cache")
+
+
 def valid_session(harness, value):
     if not isinstance(value, str):
         return False
@@ -174,12 +180,13 @@ class OwnedTree:
             self.kernel.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
             self.kernel.OpenProcess.restype = w.HANDLE
             self.kernel.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+            self.kernel.GetExitCodeProcess.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)]
             self.kernel.TerminateJobObject.argtypes = [w.HANDLE, w.UINT]
             self.kernel.CloseHandle.argtypes = [w.HANDLE]
             job = self.kernel.CreateJobObjectW(None, None)
             limits = Extended()
             limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            handle = self.kernel.OpenProcess(0x0100 | 0x0001, False, process.pid)
+            handle = self.kernel.OpenProcess(0x1000 | 0x0100 | 0x0001, False, process.pid)
             ok = (
                 job
                 and handle
@@ -187,7 +194,10 @@ class OwnedTree:
                     job, 9, ctypes.byref(limits), ctypes.sizeof(limits)
                 )
             )
-            ok = ok and self.kernel.AssignProcessToJobObject(job, handle)
+            code = w.DWORD(259)  # STILL_ACTIVE
+            # Windows takes no process into a job that has already ended. Then there is nothing to hold, and what it said counts.
+            ok = ok and (self.kernel.AssignProcessToJobObject(job, handle)
+                         or self.kernel.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value != 259)
             if handle:
                 self.kernel.CloseHandle(handle)
             if not ok:
