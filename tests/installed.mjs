@@ -84,14 +84,13 @@ try {
   const reserved = path.join(process.env.LOCALAPPDATA, NAME), clean = process.env.USERNAME === "WDAGUtilityAccount";
   assert.equal(fs.existsSync(reserved), false);
   const places = [reserved, reserved.toUpperCase(), path.join(reserved, "state"), path.join(reserved, "state/deeper"), ...(clean ? [path.join(process.env.LOCALAPPDATA, "mas"), path.join(process.env.LOCALAPPDATA, "mas/state")] : [])];
-  for (const place of places) assert.equal(await setup(older, path.normalize(place)), 4, place);
-  assert.equal(fs.existsSync(reserved), false);
-  fs.mkdirSync(reserved);
+  const files = (folder) => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory());
   try {
-    assert.equal(await setup(older, reserved), 4);
-    assert.deepEqual(fs.readdirSync(reserved), []);
+    // The second time each folder exists: electron-builder makes the chosen folder before anything can refuse it.
+    for (const place of [...places, ...places]) assert.equal(await setup(older, path.normalize(place)), 4, place);
+    assert.deepEqual(files(reserved), []);
   } finally {
-    if (!fs.readdirSync(reserved).length) fs.rmdirSync(reserved);
+    if (!files(reserved).length) fs.rmSync(reserved, { recursive: true });
   }
   step("refused to install where MAS keeps its data");
 
