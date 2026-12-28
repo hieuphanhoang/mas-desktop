@@ -56,6 +56,14 @@ export const silentQuestion: Question<"stop" | "stay"> = {
   preferred: "stay",
 };
 
+/** The Owner chose to wait for the work, and now the engine is silent. */
+export const stillSilentQuestion: Question<"stop" | "wait"> = {
+  message: "The MAS engine does not answer, so MAS Desktop cannot tell whether the work is done.",
+  detail: "MAS Desktop goes on waiting and quits when the work is finished. Quitting now stops everything.",
+  buttons: [{ id: "stop", label: "Stop everything and quit" }, { id: "wait", label: "Keep waiting" }],
+  preferred: "wait",
+};
+
 export const finishingQuestion = (work: Work): Question<"stop" | "wait"> => ({
   message: "MAS Desktop quits as soon as the running work is done.",
   detail: describeRuns(work),

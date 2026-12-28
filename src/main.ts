@@ -9,7 +9,7 @@ import { OtherEngine } from "./otherEngine";
 import { APP_ID, DATA, engineMode, existingData, findEngine, INSTALLED, LOGS } from "./paths";
 import { SettingsFile, type Settings } from "./settings";
 import { createWindow, currentPlace, lockContents, lockSession, openLink } from "./window";
-import { busy, crashQuestion, finishingQuestion, otherEngineQuestion, pageCrashQuestion, quitQuestion, silentQuestion, startFailedQuestion, unsavedQuestion, waitingForOther, workers, workersAre, type Question } from "./words";
+import { busy, crashQuestion, finishingQuestion, otherEngineQuestion, pageCrashQuestion, quitQuestion, silentQuestion, startFailedQuestion, stillSilentQuestion, unsavedQuestion, waitingForOther, workers, workersAre, type Question } from "./words";
 
 const ICONS = path.join(__dirname, "../assets");
 /** The installer starts the app once more with this switch and waits: the running app then asks and quits as usual. */
@@ -215,7 +215,8 @@ async function quit(now = false, known?: Work | null) {
   try {
     const doing = known === undefined ? await work() : known;
     if (quitting) { // already waiting for the last runs
-      if (now || (doing && busy(doing) && (await ask(finishingQuestion(doing))) === "stop")) await engine?.stop();
+      const answer = now ? "stop" : !engine || (doing && !busy(doing)) ? "wait" : await ask(doing ? finishingQuestion(doing) : stillSilentQuestion);
+      if (answer === "stop") await engine?.stop(doing ? undefined : 3_000);
       return;
     }
     const answer = engine && !doing ? await ask(silentQuestion) : doing && busy(doing) ? await ask(quitQuestion(doing)) : "finish";
@@ -224,11 +225,26 @@ async function quit(now = false, known?: Work | null) {
     if (!(await closeWindow())) { quitting = false; return; }
     log("quit", { answer });
     if (!engine) return leave(); // otherwise the end of the engine ends the app
-    const last = answer === "finish" ? await engine.finish().catch(() => null) : null;
-    if (!last) await engine?.stop(doing ? undefined : 3_000);
-    else if (busy(last)) tray?.setToolTip(`MAS Desktop quits when ${workers(last)} finished`);
+    if (answer === "finish") void finishWork(engine);
+    else await engine.stop(doing ? undefined : 3_000);
   } finally {
     asking = false;
+  }
+}
+
+/** Lets the engine end after its work. A late answer never cancels that work; only the Owner does. */
+async function finishWork(current: Engine) {
+  for (let tries = 1; engine === current; tries++) {
+    try {
+      const last = await current.finish();
+      if (busy(last)) tray?.setToolTip(`MAS Desktop quits when ${workers(last)} finished`);
+      return;
+    } catch (error) {
+      log("engine-silent", { tries, message: String(error) });
+    }
+    tray?.setToolTip("MAS Desktop waits for an answer of the MAS engine, then quits");
+    if (tries % 3 === 0) await quit(); // asks whether to go on waiting
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
 }
 

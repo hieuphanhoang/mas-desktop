@@ -13,7 +13,7 @@ Start `mas-desktop-setup-<version>.exe`. It installs for your Windows account on
 - **Uninstall** in the Windows settings under Apps. Your projects and the MAS data stay, and the uninstaller says where.
 - The installed app and the one from this folder share the data folder, so only one of them runs at a time. Data in a MAS checkout is offered only by the app started from this folder.
 
-Silent use: `/S` installs without a window, `/D=<folder>` (last, without quotes) chooses an empty folder. Exit code 3 means that the app was still open and nothing was changed; 4 means that the folder holds other files.
+Silent use: `/S` installs without a window, `/D=<folder>` (last, without quotes) chooses an empty folder. Exit code 3 means that the app was still open and nothing was changed; 4 means that the folder holds other files or is one where MAS keeps its data.
 
 ### Build it
 

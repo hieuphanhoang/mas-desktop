@@ -73,12 +73,18 @@ export function freshFolder(data: string): string {
   }
 }
 
+/** The app's own data folders, the latest first: each fresh start beside old data makes a new one. */
+export function ownFolders(data: string): string[] {
+  const number = (name: string) => Number(/^state(?:-(\d+))?$/.exec(name)?.[1] ?? 1);
+  const names = fs.existsSync(data) ? fs.readdirSync(data).filter((name) => /^state(-\d+)?$/.test(name)) : [];
+  return (names.length ? names.sort((a, b) => number(b) - number(a)) : ["state"]).map((name) => path.join(data, name));
+}
+
 /** The folder with the MAS data to use, or null to quit. Changes nothing before the Owner chose. */
 export async function chooseData(engine: string, data: string, places: string[], ask: Ask): Promise<string | null> {
-  const own = path.join(data, "state");
   for (let at = 0; ;) {
     const seen = new Set<string>();
-    const found = (await readStates(engine, [own, ...places])).filter((info) => {
+    const found = (await readStates(engine, [...ownFolders(data), ...places])).filter((info) => {
       const key = info.path.toLowerCase();
       return info.registry && !info.problem && !seen.has(key) && seen.add(key);
     });

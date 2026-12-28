@@ -56,7 +56,7 @@ set MAS_DESKTOP_ENGINE=C:\\kit\\engine
 tools\\node.exe ${test} > %R%\\log.txt 2>&1
 set CODE=%ERRORLEVEL%
 ${real ? `powershell -NoProfile -ExecutionPolicy Bypass -File C:\\kit\\look.ps1 "C:\\kit\\${inKit(real)}" > %R%\\look.txt 2>&1` : "rem"}
-echo %CODE%> %R%\\exit.txt
+> %R%\\exit.txt echo %CODE%
 shutdown /s /t 0
 `.replaceAll("\n", "\r\n"));
 fs.writeFileSync(path.join(KIT, "look.ps1"), `param([string]$File)

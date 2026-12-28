@@ -80,6 +80,21 @@ try {
   assert.deepEqual(fs.readdirSync(path.join(WORK, "occupied")), ["thesis.txt"]);
   step("refused to install into a folder with other files");
 
+  // The app's data folder is not there yet on a new PC, so being empty does not make it a good place.
+  const reserved = path.join(process.env.LOCALAPPDATA, NAME), clean = process.env.USERNAME === "WDAGUtilityAccount";
+  assert.equal(fs.existsSync(reserved), false);
+  const places = [reserved, reserved.toUpperCase(), path.join(reserved, "state"), path.join(reserved, "state/deeper"), ...(clean ? [path.join(process.env.LOCALAPPDATA, "mas"), path.join(process.env.LOCALAPPDATA, "mas/state")] : [])];
+  for (const place of places) assert.equal(await setup(older, path.normalize(place)), 4, place);
+  assert.equal(fs.existsSync(reserved), false);
+  fs.mkdirSync(reserved);
+  try {
+    assert.equal(await setup(older, reserved), 4);
+    assert.deepEqual(fs.readdirSync(reserved), []);
+  } finally {
+    if (!fs.readdirSync(reserved).length) fs.rmdirSync(reserved);
+  }
+  step("refused to install where MAS keeps its data");
+
   assert.equal(await setup(older), 0);
   assert.ok(fs.existsSync(EXE) && fs.existsSync(MENU));
   assert.deepEqual(fs.readdirSync(path.join(ENGINE, "bin")), ["mas.exe"]);
