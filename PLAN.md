@@ -7,7 +7,7 @@ A Windows desktop app built on the existing MAS (`D:\AIStudio\multi-agents-syste
 | Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and merged into `main` of `mas/` on 2026-12-27. Phases 2 and 3 are done, 2026-12-27: chat and connections ([test](tests/live-chat.mjs)) and MCP servers ([test](tests/live-servers.mjs)) are proven with your subscriptions in the running app. Phase 4 is done, 2026-12-28: install, use, upgrade and uninstall pass on a clean Windows, in Windows Sandbox ([test](tests/sandbox.mjs)). |
 | Agreed by | Claude Opus 5.6, Codex GPT-6.3 Astra, agy Gemini 4 Carbon (see [section 9](#9-how-the-three-reviewers-agreed)) |
 | Who builds it | Claude only for now. Codex and agy join as builders later, when the Owner says so |
-| Next step | The Owner tries the app. Open: a test with a real API key of Anthropic, OpenAI or Google, which costs money. Phase 5 only when the Owner decides it |
+| Next step | The Owner tries the app. A chat with a real Google API key works ([test](tests/live-chat.mjs)); keys of Anthropic and OpenAI are untested, because they cost money. Phase 5 only when the Owner decides it |
 
 ## 1. What you asked for, and where it lands
 
@@ -258,3 +258,4 @@ Claude wrote the first draft. Codex and agy checked it against the code without 
 | 2026-12-28 | The installer refuses the folders where MAS keeps its data, also when they are still empty | A review found that `/D=` could put the program into the data folder. An upgrade or uninstall would then have deleted the data | [installed.mjs](tests/installed.mjs) |
 | 2026-12-28 | "Quit when they finish" keeps waiting when the engine answers late, and asks before it stops anything | The same review: one answer that took over three seconds cancelled the running work | [app.test.mjs](tests/app.test.mjs) |
 | 2026-12-28 | The data question offers every data folder of the app, the latest first | The same review: after lost settings only the oldest one was offered | [app.test.mjs](tests/app.test.mjs) |
+| 2026-12-28 | One chat was tested with a real API key of Google and the model `gemini-3.6-flash`, which is in Google's free tier | The Owner allowed it for this key. It searched the folder, read a file and answered correctly, and the app showed the connection and the last 4 characters of the key | [live-chat.mjs](tests/live-chat.mjs) |
