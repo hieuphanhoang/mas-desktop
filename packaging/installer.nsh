@@ -73,20 +73,20 @@ Var masTries
   !endif
 !macroend
 
-; Is one of the two folders inside the other, or are they the same? Capital letters make no difference.
-!macro masRefuseOverlap FOLDER
-  StrLen $masLength "$masTarget\"
-  StrCpy $masPart "${FOLDER}\" $masLength
-  ${If} $masPart != "$masTarget\"
-    StrLen $masLength "${FOLDER}\"
-    StrCpy $masPart "$masTarget\" $masLength
-  ${EndIf}
-  ${If} $masPart == "$masTarget\"
-  ${OrIf} $masPart == "${FOLDER}\"
-    MessageBox MB_OK|MB_ICONSTOP "MAS keeps its data in ${FOLDER}. Choose another folder for the program: an upgrade or uninstall removes everything in it." /SD IDOK
+; Refuses when OUTER is INNER or one of the folders above it. Capital letters make no difference.
+!macro masRefuseWithin OUTER INNER DATA
+  StrLen $masLength "${OUTER}\"
+  StrCpy $masPart "${INNER}\" $masLength
+  ${If} $masPart == "${OUTER}\"
+    MessageBox MB_OK|MB_ICONSTOP "MAS keeps its data in ${DATA}. Choose another folder for the program: an upgrade or uninstall removes everything in it." /SD IDOK
     SetErrorLevel 4
     Quit
   ${EndIf}
+!macroend
+
+!macro masRefuseOverlap DATA
+  !insertmacro masRefuseWithin "$masTarget" "${DATA}" "${DATA}"
+  !insertmacro masRefuseWithin "${DATA}" "$masTarget" "${DATA}"
 !macroend
 
 ; Uninstalling removes the whole install folder, so it must hold nothing else, now and later.
