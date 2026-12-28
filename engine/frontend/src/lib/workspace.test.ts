@@ -1,4 +1,5 @@
 import { renderHook } from "@testing-library/react";
+import { mockFetch } from "../test/mockApi";
 import { P_ROOT, remembered, startWorkspace, tabFor } from "../test/workspaceApi";
 import { addFolder, folderNames, openTab, removeFolder, removeTabs, restartWorkspace, setTab, setTreeWidth, showTab, toggleDirectory, useWorkspace, type Workspace } from "./workspace";
 
@@ -80,4 +81,25 @@ test("a stored tab without its folder is dropped, and another one comes forward"
 test("folders with the same name also show where they are", () => {
   const at = (folder_id: string, root: string) => ({ project_id: "p", folder_id, root });
   expect([...folderNames([at("a", "D:/one/app"), at("b", "D:/two/app"), at("c", "D:/web/"), at("d", "D:/")]).values()]).toEqual(["app (D:/one)", "app (D:/two)", "web", "D:/"]);
+});
+
+test("a view counts only for the database it was made with", async () => {
+  const seen = async (database_id: string) => {
+    vi.resetModules(); // as after a start of the app
+    mockFetch({ "GET /api/v1/session": () => ({ csrf_token: "t", expires_at: "2999-01-01T00:00:00Z", database_id }) });
+    const { useWorkspace: view, addFolder: add, setTreeWidth: width } = await import("./workspace");
+    const chat = await import("../components/workspace/chat/chatState");
+    await (await import("../api/client")).ensureSession();
+    const { result, unmount } = renderHook(() => ({ folders: view().folders, treeWidth: view().treeWidth, at: chat.useChatView().at }));
+    unmount();
+    return { ...result.current, add, width, showInPane: chat.showInPane };
+  };
+  const first = await seen("one");
+  first.add(P_ROOT);
+  first.width(333);
+  first.showInPane(P_ROOT, "c1");
+  expect(await seen("one")).toMatchObject({ folders: [P_ROOT], treeWidth: 333, at: { "p/root": "c1" } });
+  expect(await seen("two")).toMatchObject({ folders: [], treeWidth: 333, at: {} });
+  expect(await seen("one")).toMatchObject({ folders: [] });
+  vi.unstubAllGlobals();
 });

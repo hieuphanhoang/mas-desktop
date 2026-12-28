@@ -220,7 +220,7 @@ def create_app(state_dir: Path, contract_dir: Path, static_dir: Path | None = No
                 raise Problem(401, "owner_session_required", "Open MAS from its own window, or from the start address "
                               "that mas web prints. Run mas web again for a new address.")
             cookie, value = owner.new_session()
-        response = JSONResponse(value, headers={"Cache-Control": "no-store"})
+        response = JSONResponse(dict(value, database_id=store.database_id), headers={"Cache-Control": "no-store"})
         if created:
             response.set_cookie("mas_session", cookie, httponly=True, samesite="strict", path="/",
                                 secure=request.url.scheme == "https", max_age=SESSION_DAYS * 86400)

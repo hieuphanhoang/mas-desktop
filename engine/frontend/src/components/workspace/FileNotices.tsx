@@ -34,6 +34,11 @@ export function FileNotices({ file, s, onEncoding, onPlace }: {
       {isChanged(s) && !s.compare && (s.dirty
         ? <Notice tone="warn" actions={<Button onClick={() => void file.compare()}>Compare</Button>}>Changed on disk since you opened it. Your unsaved edits are still here.</Notice>
         : <Notice tone="warn" actions={<Button onClick={() => void file.reload()}>Reload</Button>}>Changed on disk since you opened it.</Notice>)}
+      {s.unsure && !isGone(s) && !isChanged(s) && !s.compare && (
+        <Notice tone="warn" actions={<Button onClick={() => void file.compare()}>Check now</Button>}>
+          MAS cannot tell whether this file changed on disk: it is larger than 5 MiB now, or another program holds it open. Saving never overwrites a newer version.
+        </Notice>
+      )}
       <GuessedEncoding doc={doc} onEncoding={onEncoding}>The encoding of this file is a guess. Check that the text looks right.</GuessedEncoding>
       {s.problem && !isGone(s) && <Problem file={file} s={s} problem={s.problem} onPlace={onPlace} />}
     </>

@@ -3009,6 +3009,8 @@ export interface operations {
                     "application/json": {
                         csrf_token: string;
                         expires_at: components["schemas"]["Timestamp"];
+                        /** @description Which database this is. Project, folder and chat ids are only unique within it, so a page keeps what it remembers together with this id. */
+                        database_id: string;
                     };
                 };
             };

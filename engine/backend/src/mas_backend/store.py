@@ -27,6 +27,10 @@ class Store:
                 project_id TEXT NOT NULL, occurred_at TEXT NOT NULL, data TEXT NOT NULL);
         """)
         self.migrate_delivery_purpose()
+        # Project ids are only unique within one database. A moved or copied one keeps its id.
+        if not self.get("engine", "database"):
+            self.put("engine", "database", dict(id=token()))
+        self.database_id = self.get("engine", "database")["id"]
         # Owner sessions once lived here in plain text; agent sessions have a ":" in their ID.
         self.db.execute("DELETE FROM documents WHERE kind='session' AND instr(id, ':')=0")
         # An interrupted apply is not success, even if its last file was written.

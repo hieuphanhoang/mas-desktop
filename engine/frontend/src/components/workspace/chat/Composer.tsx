@@ -5,11 +5,12 @@ import { baseName, dirName } from "../../../lib/fileFacts";
 import { Icon } from "../../icons";
 import { Button, ErrorNote } from "../../ui";
 import { Dialog } from "../Dialog";
-import { clearDraft, detach, draftKey, lengthOf, partOf, setQuestion, takeFocus, useDraft, type Attachment, type Draft } from "./chatState";
+import { asked, clearDraft, detach, draftKey, draftOf, lengthOf, partOf, setQuestion, takeFocus, useDraft, type Attachment, type Draft } from "./chatState";
 import { LARGE, MOST_CHARACTERS, compose, placeName } from "./compose";
 import { ChatIcon } from "./icons";
 
 const questionOf = (draft: Draft) => compose(draft.text, draft.attachments.map(partOf));
+const same = (a: Question, b: Question) => JSON.stringify(a) === JSON.stringify(b);
 const count = (n: number) => n.toLocaleString("en-US");
 const isSettled = (e: unknown) => e instanceof ApiError && e.status < 500 && e.code !== "operation_in_progress" && e.code !== "uncertain";
 
@@ -36,15 +37,20 @@ export function Composer({ doc, running, onSend, onLeave }: {
   }, [draft]);
   const tooLong = size > MOST_CHARACTERS, ready = !!draft.text.trim() && !!chat.connection && !tooLong && !running && !ask.isPending;
 
-  /** The question whose fate is not known, because the connection broke: sent again it keeps its key, so it is
-   *  asked, and paid, once. After any answer of the service the key is used up: the same key gets the same answer. */
-  const last = useRef<{ question: Question; key: string } | null>(null);
   const send = async (question: Question) => {
     if (!ready) return;
-    if (JSON.stringify(last.current?.question) !== JSON.stringify(question)) last.current = { question, key: idempotencyKey() };
+    const before = asked.get(key), sent = before && same(before.question, question) ? before : { question, key: idempotencyKey() }, { text } = draft;
+    asked.set(key, sent);
     setShowing(false);
     onSend();
-    await ask.mutateAsync(last.current!).then(() => { last.current = null; clearDraft(key); }, (e) => { if (isSettled(e)) last.current = null; });
+    await ask.mutateAsync(sent).then(() => {
+      // The pane can have been closed and opened again meanwhile, and something else typed.
+      if (draftOf(key).text === text) clearDraft(key);
+      if (asked.get(key) === sent) asked.delete(key);
+    }, (e) => {
+      // After any answer of the service the key is used up: the same key gets the same answer.
+      if (isSettled(e) && asked.get(key) === sent) asked.delete(key);
+    });
     field.current?.focus();
   };
 

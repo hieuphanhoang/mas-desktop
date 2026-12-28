@@ -388,6 +388,37 @@ describe("encoding", () => {
     await waitFor(() => expect(view.state.doc.toString()).toBe("read me\n"));
     expect(screen.getByLabelText("Encoding")).toHaveValue("windows-1252");
   });
+
+  test("what is typed while the file is read again is asked about too", async () => {
+    const routes = folderRoutes(DISK()), document = `GET ${FILES}/document`;
+    let answer: (() => void) | undefined;
+    show(withTabs("README.txt"), { routes: { [document]: async (url, init) => {
+      if (url.searchParams.get("encoding")) await new Promise<void>((done) => { answer = done; });
+      return routes[document](url, init);
+    } } });
+    const view = await editor("README.txt");
+    fireEvent.change(screen.getByLabelText("Encoding"), { target: { value: "windows-1252" } });
+    await waitFor(() => expect(answer).toBeDefined());
+    act(() => view.dispatch({ changes: { from: 0, insert: "mine " } }));
+    answer!();
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Keep my edits" }));
+    expect(view.state.doc.toString()).toBe("mine read me\n");
+    expect(screen.getByLabelText("Encoding")).toHaveValue("utf-8");
+  });
+
+  test("a file whose version on disk stays unknown is named, and can be checked", async () => {
+    const disk = { "a.c": { content: "a\n" } as DiskFile };
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    show(withTabs("a.c"), { disk, routes: { [`GET ${FILES}/state`]: () => ({ items: [{ path: "a.c", exists: true, digest: null, writers: [] }] }) } });
+    await editor("a.c");
+    expect(screen.queryByText(/MAS cannot tell whether/)).toBeNull();
+    for (let check = 0; check < 4; check++) await act(() => vi.advanceTimersByTimeAsync(2100));
+    expect(screen.getByText(/MAS cannot tell whether this file changed on disk/)).toBeInTheDocument();
+    disk["a.c"] = { content: null, kind: "too_large", digest: null, read_only_reason: "too_large" } as DiskFile;
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(await screen.findByText(/is now larger than 5 MiB/)).toBeInTheDocument();
+    vi.useRealTimers();
+  });
 });
 
 test("the folder pane is resized with the keys, and its width is remembered", async () => {

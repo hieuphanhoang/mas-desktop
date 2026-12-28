@@ -32,6 +32,8 @@ let pending: Promise<string> | null = null;
 let startToken = takeStartToken();
 let refused = false;
 const listeners = new Set<() => void>();
+let database: string | null = null;
+const databaseListeners = new Set<(id: string) => void>();
 
 /** `mas web` opens /#start=<token>. The token works once, so it leaves the address and the history. */
 function takeStartToken(): string | null {
@@ -49,7 +51,14 @@ export function onSessionChange(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
-/** GET /session returns {csrf_token, expires_at} and sets the cookie. It needs a valid cookie, the start
+/** Calls back once it is known which database the engine works with. The same project id can mean another folder
+ *  in another database, so what this browser remembers counts only for the one it was made with. */
+export function onDatabase(listener: (id: string) => void) {
+  databaseListeners.add(listener);
+  if (database) listener(database);
+}
+
+/** GET /session returns {csrf_token, expires_at, database_id} and sets the cookie. It needs a valid cookie, the start
  *  token of the address, or the secret that MAS Desktop adds outside the page.
  *  Concurrent first requests share one bootstrap instead of each fetching a session. */
 export async function ensureSession(): Promise<string> {
@@ -64,7 +73,13 @@ export async function ensureSession(): Promise<string> {
         listeners.forEach((listener) => listener());
       }
       if (!res.ok) throw new ApiError(res.status, await safeJson(res));
-      const data = (await res.json()) as { csrf_token: string };
+      const data = (await res.json()) as { csrf_token: string; database_id?: string };
+      if (data.database_id && data.database_id !== database) {
+        // The files on this page are from the other database: a save could reach another folder.
+        if (database) throw new ApiError(409, { code: "other_database", message: "MAS now works with other data than this page. Copy the text that is not saved yet, then load the page again (Ctrl+R).", details: [], request_id: "", retryable: false });
+        database = data.database_id;
+        databaseListeners.forEach((listener) => listener(data.database_id!));
+      }
       csrfToken = data.csrf_token;
       return csrfToken;
     })().finally(() => { pending = null; });

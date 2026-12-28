@@ -114,7 +114,7 @@ powershell -ExecutionPolicy Bypass -File scripts\make-shortcut.ps1
 | `%LOCALAPPDATA%\MAS Desktop\logs\` | `desktop.log` (window) and `engine.log`. Also in the menu: App, Open the log folder. |
 | `%LOCALAPPDATA%\MAS Desktop\state\` | MAS data, if you started fresh or moved it |
 
-To choose the data folder again, quit the app and remove `stateDir` from `settings.json`.
+To choose the data folder again, quit the app and remove `stateDir` from `settings.json`. Open folders, tabs and the last chat belong to the data they were opened with, so with other data the Workspace starts empty.
 
 ## Work on it
 

@@ -56,3 +56,21 @@ test("a request refused once opens a new session and keeps its idempotency key",
   expect(second).toBe(first);
   expect(calls.filter((c) => c.url.pathname.endsWith("/session"))).toHaveLength(2);
 });
+
+test("a page never goes on with another database", async () => {
+  let database_id = "one";
+  const calls = mockFetch({ "GET /api/v1/session": () => ({ ...session(), database_id }), "PUT /api/v1/x": () => ({}) });
+  const { ensureSession, onDatabase, put, resetSession } = await load("/");
+  const seen: string[] = [];
+  onDatabase((id) => seen.push(id));
+  await ensureSession();
+  onDatabase((id) => seen.push(id));
+  resetSession();
+  await ensureSession();
+  database_id = "two";
+  resetSession();
+  await expect(put("/x", {})).rejects.toMatchObject({ code: "other_database" });
+  await expect(put("/x", {})).rejects.toMatchObject({ code: "other_database" });
+  expect(seen).toEqual(["one", "one"]);
+  expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
+});

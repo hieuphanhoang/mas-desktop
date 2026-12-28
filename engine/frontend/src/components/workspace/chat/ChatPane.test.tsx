@@ -414,6 +414,33 @@ describe("writing a question", () => {
     expect(keys[0]).toBe(keys[1]);
   });
 
+  test("it is asked once also when the pane was closed and opened again before", async () => {
+    const service = new ChatService(), route = `POST ${CHATS}/c1/messages`, works = service.routes()[route];
+    let broken = true;
+    const { sent } = showChat([], { service, routes: { [route]: (url, init) => { if (broken) throw new TypeError("Failed to fetch"); return works(url, init); } } });
+    const again = async (text?: string) => {
+      const n = sent(route).length;
+      click("Close the chat");
+      press("j", document.body, { ctrlKey: true });
+      const field = await question();
+      if (text) type(field, text);
+      press("Enter", field);
+      await waitFor(() => expect(sent(route)).toHaveLength(n + 1));
+      return field;
+    };
+    type(await question(), "Why?");
+    press("Enter", await question());
+    expect(await screen.findByText(/Your question is still here/)).toBeInTheDocument();
+    await again();
+    await screen.findByText(/Your question is still here/);
+    broken = false;
+    const field = await again("Why not?");
+    await waitFor(() => expect(field).toHaveValue(""));
+    const keys = sent(route).map((c) => c.headers.get("Idempotency-Key"));
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]); // another question
+  });
+
   test("the same words sent again after the answer are a new question", async () => {
     const { sent, service } = showChat();
     const field = await question(), route = `POST ${CHATS}/c1/messages`;

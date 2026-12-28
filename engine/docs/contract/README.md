@@ -10,6 +10,9 @@ Refusals (409) of revision 0.9.0: `too_many_answers`, `chat_busy`, `connection_m
 `confirmation_needed` and `service_stopping` for chats; `cli_check_pending` (try again soon) and `cli_check_failed` while
 MAS tests a new version of a CLI, or after it failed.
 
+Revision 0.10.1: `GET /session` also returns `database_id`. Project, folder and chat ids are only unique within one
+database, so a page must not use what it remembers from another one.
+
 Revision 0.10.0 (AGENT-018) adds MCP servers, all Owner-only.
 
 *One list.* A server is a local program or a remote address (`/mcp-servers`). MAS never
@@ -229,7 +232,7 @@ The approved backend install commands and outcome are recorded in ASK-002.
 Generator CLI reference:
 [datamodel-code-generator](https://datamodel-code-generator.koxudaxi.dev/).
 
-Browser bootstrap calls `GET /api/v1/session` to obtain `{csrf_token, expires_at}`
+Browser bootstrap calls `GET /api/v1/session` to obtain `{csrf_token, expires_at, database_id}`
 and a local HttpOnly SameSite=Strict cookie, without a login screen. Local backend
 `dev_allowed_origins` defaults to `[]`; for Vite set it to
 `["http://127.0.0.1:5173"]` and proxy `/api` with upstream Host rewriting and

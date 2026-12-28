@@ -2,6 +2,8 @@
 // remembers the first two. A question, and the file text that goes with it, stays in the memory of the page.
 import { useSyncExternalStore } from "react";
 import type { EditorState, Text } from "@codemirror/state";
+import type { Question } from "../../../api/chats";
+import { onDatabase } from "../../../api/client";
 import { folderKey, type FileRef, type FolderRef } from "../../../api/types";
 import { fileOf, type Lines, type OpenFile } from "../../../lib/openFile";
 import { MOST_ATTACHMENTS, type Part } from "./compose";
@@ -19,6 +21,8 @@ export interface ChatView {
   connection: string;
   models: Record<string, { model: string; effort: string | null }>;
   readFiles: boolean;
+  /** The database that the ids are from. */
+  database?: string;
 }
 
 const KEY = "mas.chat.v1";
@@ -43,6 +47,7 @@ function read(): ChatView {
     connection: typeof v.connection === "string" ? v.connection : "",
     models: entries<{ model: string; effort: string | null }>(v.models, (m) => typeof m?.model === "string" && (m.effort === null || typeof m.effort === "string")),
     readFiles: v.readFiles !== false,
+    database: typeof v.database === "string" ? v.database : undefined,
   };
 }
 
@@ -66,6 +71,7 @@ export function setChatView(next: Partial<ChatView>) {
   }
   tell();
 }
+onDatabase((id) => { if (current().database !== id) setChatView({ at: {}, connection: "", models: {}, database: id }); });
 export const setChatWidth = (width: number, most: number) => setChatView({ width: Math.round(Math.max(CHAT_MIN, Math.min(width, most))) });
 export const showInPane = (folder: FolderRef, what: string) => setChatView({ at: { ...current().at, [folderKey(folder)]: what } });
 
@@ -104,6 +110,9 @@ let drafts = new Map<string, Draft>();
 /** Stops following the file of an attachment, by its id. */
 const following = new Map<number, () => void>();
 let ids = 0;
+/** By draft key: the question that went out and whose fate is not known yet. Sent again it keeps its key, so it is
+ *  asked, and paid, once. It stays here with its draft, because the pane can be closed in between. */
+export const asked = new Map<string, { question: Question; key: string }>();
 
 /** The question of a chat, or of the chat that is only being set up (NEW). */
 export const draftKey = (folder: FolderRef, chat: string) => `${folderKey(folder)}/${chat}`;
@@ -115,7 +124,10 @@ function setDraft(key: string, draft: Draft | undefined) {
   for (const { id } of draftOf(key).attachments) if (!kept.has(id)) { following.get(id)?.(); following.delete(id); }
   drafts = new Map(drafts);
   if (draft && (draft.text || draft.attachments.length)) drafts.set(key, draft);
-  else drafts.delete(key);
+  else {
+    drafts.delete(key);
+    asked.delete(key);
+  }
   tell();
 }
 export const setQuestion = (key: string, text: string) => setDraft(key, { ...draftOf(key), text });
@@ -131,6 +143,7 @@ export function moveDraft(folder: FolderRef, chat: string, to: string): boolean 
     text: [there.text, draft.text].filter(Boolean).join("\n"), attachments: [...there.attachments, ...draft.attachments],
   });
   drafts.delete(from);
+  asked.delete(from);
   tell();
   return true;
 }
@@ -183,6 +196,7 @@ export function restartChat(stored?: Partial<ChatView>) {
   following.forEach((stop) => stop());
   following.clear();
   drafts = new Map();
+  asked.clear();
   wanted = false;
   view = undefined;
   if (stored) localStorage.setItem(KEY, JSON.stringify(stored));

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { describe } from "node:test";
-import { it, python, PYTHON, readJson, slash, sleep, startRun, team, until } from "./app.mjs";
+import { it, python, PYTHON, readJson, slash, sleep, startRun, team, until, Workspace } from "./app.mjs";
 
 const SLOW = JSON.stringify(["--fake-adapter", "--fake-delay", "1.5"]); // a run takes about 6 s
 
@@ -119,6 +119,40 @@ describe("app", { concurrency: 6 }, () => {
     assertSamePath(last.settings().stateDir, path.join(one.data, "state-2"));
     last.command("close");
     assert.equal(await last.ended(), 0);
+  });
+
+  it("other data never shows the folders and files of the last one", async ({ folder, app }) => {
+    const [first, other] = ["first", "other"].map((name) => path.join(folder, name, "sample"));
+    for (const root of [first, other]) { fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(path.join(root, "main.c"), "int same;\n"); }
+    const open = async (one, root) => {
+      fs.writeFileSync(path.join(one.data, "folders.json"), JSON.stringify([root]));
+      await one.page.getByRole("button", { name: "Open folder", exact: true }).first().click();
+      const row = one.page.getByRole("treeitem", { level: 1 });
+      await row.waitFor();
+      assertSamePath(await row.evaluate((el) => (el.title || el.querySelector("[title]").title).replace(/\/$/, "")), root);
+      await new Workspace(one.page).open("main.c");
+    };
+    const one = await app().start();
+    await open(one, first);
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+    // As the README says for choosing the data again. The address stays the same, so the page still has its old view.
+    const { stateDir: _, ...settings } = one.settings();
+    fs.writeFileSync(path.join(one.data, "settings.json"), JSON.stringify(settings));
+
+    const two = app();
+    two.answer(["already on this computer", "Start fresh"]);
+    await two.start();
+    assert.equal(two.settings().port, settings.port);
+    await two.page.getByRole("button", { name: "Open folder", exact: true }).first().waitFor();
+    assert.deepEqual([await two.page.getByRole("treeitem").count(), await two.page.getByRole("tab").count()], [0, 0]);
+    await open(two, other); // the same name, so the same project id
+    const ui = new Workspace(two.page);
+    await ui.typeFirstLine("// mine");
+    await ui.save("main.c");
+    assert.deepEqual([first, other].map((root) => fs.readFileSync(path.join(root, "main.c"), "utf8")), ["int same;\n", "// mine\nint same;\n"]);
+    two.command("close");
+    assert.equal(await two.ended(), 0);
   });
 
   it("waiting tasks block the move and are announced", async ({ folder, app }) => {

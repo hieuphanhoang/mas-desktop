@@ -616,7 +616,7 @@ wheels = [
 
 [[package]]
 name = "mas-backend"
-version = "0.1.1"
+version = "0.1.2"
 source = { editable = "." }
 dependencies = [
     { name = "charset-normalizer" },
