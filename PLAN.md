@@ -4,10 +4,10 @@ A Windows desktop app built on the existing MAS (`D:\AIStudio\multi-agents-syste
 
 | | |
 |---|---|
-| Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and merged into `main` of `mas/` on 2026-12-27. Phases 2 and 3 are done, 2026-12-27: chat and connections ([test](tests/live-chat.mjs)) and MCP servers ([test](tests/live-servers.mjs)) are proven with your subscriptions in the running app. Phase 4 is built, and its installer passes on this PC ([test](tests/installed.mjs)). Its "Done when" is **still open**: a clean Windows. |
+| Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and merged into `main` of `mas/` on 2026-12-27. Phases 2 and 3 are done, 2026-12-27: chat and connections ([test](tests/live-chat.mjs)) and MCP servers ([test](tests/live-servers.mjs)) are proven with your subscriptions in the running app. Phase 4 is done, 2026-12-28: install, use, upgrade and uninstall pass on a clean Windows, in Windows Sandbox ([test](tests/sandbox.mjs)). |
 | Agreed by | Claude Opus 5.6, Codex GPT-6.3 Astra, agy Gemini 4 Carbon (see [section 9](#9-how-the-three-reviewers-agreed)) |
 | Who builds it | Claude only for now. Codex and agy join as builders later, when the Owner says so |
-| Next step | The Owner tries the app. Open: a test on a clean Windows, and one with a real API key of Anthropic, OpenAI or Google, which costs money. Phase 5 only when the Owner decides it |
+| Next step | The Owner tries the app. Open: a test with a real API key of Anthropic, OpenAI or Google, which costs money. Phase 5 only when the Owner decides it |
 
 ## 1. What you asked for, and where it lands
 
@@ -142,7 +142,7 @@ These tests need a few short model runs on your subscriptions. You approve those
 - A `mas` command for the agents' own replies, so they need no Python or `uv` on the PC. Agents get a folder on their PATH that holds only `mas.exe`, so your own `uv` stays visible to them. The installer builds that `mas.exe` itself, because the usual one stops working after a move.
 - Finds your CLIs when started from the Start menu; uninstall keeps your data; database backup before every upgrade.
 
-*Done when:* install, upgrade and uninstall pass on a clean Windows. (On 2026-12-27 they passed on this PC, in an environment without Python, Node and `uv` on PATH. A clean Windows is still to do.)
+*Done when:* install, upgrade and uninstall pass on a clean Windows. (Passed on 2026-12-28 in Windows Sandbox, Windows 11 build 26100.)
 
 ### Phase 5 - Public release (only when you decide)
 
@@ -254,3 +254,7 @@ Claude wrote the first draft. Codex and agy checked it against the code without 
 | 2026-12-27 | `agy` never starts inside the project folder. MAS answers each of its permission questions, so an `agy` agent can read, edit and reply, but not build or test | A folder's plugins could otherwise start programs. MAS cannot check a free command well enough to allow it | `backend/tests/test_agy.py` in `mas/` |
 | 2026-12-27 | Phase 4 stays open until the installer is tested on a clean Windows. The rest of it is built and merged | Windows Sandbox is off on this PC, and turning it on needs your approval | [installed.mjs](tests/installed.mjs) |
 | 2026-12-27 | The engine's database connection no longer reuses prepared statements | A test failed once because two threads got each other's rows. Only the test read from a second thread, but the mistake would have been silent | `test_two_threads_never_read_each_others_rows` in `mas/` |
+| 2026-12-28 | Windows Sandbox is turned on, and Phase 4 is done | You approved it. The installer passed there without Python, Node, `uv`, Git or a CLI on the PC | [sandbox.mjs](tests/sandbox.mjs) |
+| 2026-12-28 | The installer refuses the folders where MAS keeps its data, also when they are still empty | A review found that `/D=` could put the program into the data folder. An upgrade or uninstall would then have deleted the data | [installed.mjs](tests/installed.mjs) |
+| 2026-12-28 | "Quit when they finish" keeps waiting when the engine answers late, and asks before it stops anything | The same review: one answer that took over three seconds cancelled the running work | [app.test.mjs](tests/app.test.mjs) |
+| 2026-12-28 | The data question offers every data folder of the app, the latest first | The same review: after lost settings only the oldest one was offered | [app.test.mjs](tests/app.test.mjs) |
