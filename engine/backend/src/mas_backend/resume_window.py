@@ -2,7 +2,7 @@
 import os
 import shutil
 
-from .adapters import AdapterError, valid_session
+from .adapters import AdapterError, uv_cache, valid_session
 from .common import Problem
 from .platform.terminal_posix import Posix
 from .platform.terminal_windows import Windows, launch, powershell
@@ -25,6 +25,6 @@ async def arguments(adapter, request):
     if adapter.harness == "codex" and request.login.kind == "api_key":
         raise Problem(422, "unsupported_capability", "Codex accepts an API key only for managed runs, not in a terminal.")
     try:
-        return await adapter.terminal(request, dict(UV_CACHE_DIR=str(request.cwd / ".agents/mas/uv-cache"), UV_OFFLINE="true"))
+        return await adapter.terminal(request, dict(UV_CACHE_DIR=uv_cache(request.cwd, adapter.harness), UV_OFFLINE="true"))
     except AdapterError as error:
         raise Problem(422, "unsupported_configuration", str(error)) from error

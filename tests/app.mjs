@@ -133,15 +133,15 @@ export const it = (name, body, timeout = 120_000) => test(name, { timeout }, asy
   }
 });
 
-/** Registers a folder as a project with the "solo" team and returns its ids. */
-export async function team(app, root, change = () => undefined) {
+/** Registers a folder as a project with one of the suggested teams and returns its ids. */
+export async function team(app, root, change = () => undefined, preset = "solo") {
   if (!fs.existsSync(path.join(root, "src"))) {
     fs.mkdirSync(path.join(root, "src"), { recursive: true });
     fs.writeFileSync(path.join(root, "src/main.c"), "int main(void) { return 0; }\n");
   }
   const { body: seen } = await app.api("POST", "/projects/inspect-folder", { root: slash(root) });
-  const config = seen.presets[0].config;
-  change(config.agents[0]);
+  const { config } = seen.presets.find((p) => p.id === preset);
+  change(config.agents[0], config);
   const { body: created } = await app.api("POST", "/projects", config);
   const url = "/projects/" + config.project.id;
   const { body: preview } = await app.api("POST", url + "/preview", {}, created.revision);

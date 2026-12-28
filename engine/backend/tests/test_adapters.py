@@ -5,13 +5,14 @@ import os
 from pathlib import Path
 import sys
 import sysconfig
+import tempfile
 import time
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 import pytest
 
-from mas_backend.adapters import Adapter, Request, clean_environment
+from mas_backend.adapters import Adapter, OwnedTree, Request, clean_environment, uv_cache
 from mas_backend.app import create_app
 from mas_backend.runtime import Runtime
 from mas_backend.smoke import run_smoke, plan
@@ -243,11 +244,23 @@ def test_runtime_start_resume_one_session_and_no_fake_identity(
         assert "--name" not in rows[1]["argv"]
     assert "Use the agents-collaboration-protocol skill and every skill in your skills list" in prompt
     assert "PROTOCOL.md in the folder of the log holds every rule of the protocol" in prompt  # another PC has no such skill
+    assert "Another member of the roster is not a subagent" in prompt  # Codex once left out the review for that reason
     assert "roster command for calling another member is `mas call <agent> --thread <ID>" in prompt
     assert "reply with `mas handoff reply <ID> --frm YOUR_NAME --body-file reply.md --status answered`" in prompt
 
 
-def test_runtime_launch_uses_workspace_local_offline_uv_cache(real_runtime, monkeypatch):
+def test_a_cli_that_has_already_ended_needs_no_group():
+    async def check():
+        process = await asyncio.create_subprocess_exec(sys.executable, "-c", "print('gone')", stdout=asyncio.subprocess.PIPE)
+        await process.wait()
+        tree = OwnedTree(process)  # a busy PC can be this late; what the CLI said must still count
+        assert (await process.stdout.read()).strip() == b"gone"
+        tree.close()
+
+    asyncio.run(check())
+
+
+def test_runtime_launch_uses_an_offline_uv_cache_where_the_agent_may_write(real_runtime, monkeypatch):
     client, _, _, adapters = real_runtime
     launch = {}
     original_run = adapters["codex"].run
@@ -264,7 +277,8 @@ def test_runtime_launch_uses_workspace_local_offline_uv_cache(real_runtime, monk
         lambda d: d["state"] == "failed",
     )
     request = launch["request"]
-    assert launch["extra_env"]["UV_CACHE_DIR"] == str(request.cwd / ".agents" / "mas" / "uv-cache")
+    assert launch["extra_env"]["UV_CACHE_DIR"] == str(Path(tempfile.gettempdir()) / "mas-uv-cache")  # Codex protects .agents
+    assert uv_cache(request.cwd, "claude") == str(request.cwd / ".agents" / "mas" / "uv-cache")
     assert launch["extra_env"]["UV_OFFLINE"] == "true"
     assert request.owned_paths and request.project_root == request.cwd
     assert request.handoff_paths == [request.cwd / ".handoff/handoff.py"]

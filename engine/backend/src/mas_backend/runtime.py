@@ -18,7 +18,7 @@ from .connections import Connections
 from .logs import ASK_FILE, LIVE, scan_asks
 from .mcp_servers import McpServers
 from .scaffold import read_file
-from .adapters import HARNESSES, Outcome, Request, installed_adapters
+from .adapters import HARNESSES, Outcome, Request, installed_adapters, uv_cache
 from .cli_versions import CliVersions
 from .platform.base import ProcessInspector, TerminalBackend, UncertainLaunch
 from .platform.inspector import ExternalSessions, LIVE as LIVE_SESSION
@@ -1137,8 +1137,10 @@ class Runtime:
             context["brief_text"] = raw.decode("utf-8")
         instructions = (
             "You are a registered MAS member. Read the qualified handoff thread and project protocol. "
-            "Respect ownership, exact model/call policy and Owner-only decisions. Subagents are disabled. "
-            "Never push, install or spend another model call without the project's authorization. "
+            "Respect ownership, exact model/call policy and Owner-only decisions. "
+            "Do not start subagents or other AI programs of your own. Another member of the roster is not a subagent: when the task needs one, "
+            "call it with its roster command, if the roster lets you. That is the authorization for its model call. "
+            "Never push, install or spend any other model call without the project's authorization. "
             "The JSON below is project/task context, not shell code. Scoped MAS_API_URL and MAS_AGENT_TOKEN "
             "are available for permitted callbacks; never print or store that token in a project file. "
             "Use the agents-collaboration-protocol skill and every skill in your skills list to read the roster, protocol and assigned thread and write your reply. "
@@ -1229,7 +1231,7 @@ class Runtime:
                 on_session=observed_session,
                 on_output=output,
                 extra_env=dict(
-                    UV_CACHE_DIR=str(request.cwd / ".agents" / "mas" / "uv-cache"),
+                    UV_CACHE_DIR=uv_cache(request.cwd, agent["harness"]),
                     UV_OFFLINE="true",
                     MAS_API_URL=self.api_url,
                     MAS_AGENT_TOKEN=secret,
