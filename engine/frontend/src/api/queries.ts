@@ -1,0 +1,399 @@
+import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { API_BASE, del, get, idempotencyKey, post, put } from "./client";
+import type {
+  AgentList,
+  AgentStatus,
+  AgentView,
+  CallList,
+  CallRequest,
+  Capabilities,
+  Connection,
+  ConnectionList,
+  ConnectionStatus,
+  ConnectionTest,
+  CreateConnectionRequest,
+  Delivery,
+  DiffTarget,
+  FileContent,
+  FileDocument,
+  FileList,
+  FileRef,
+  FileRev,
+  FileStates,
+  FolderInspection,
+  FolderRef,
+  FoundFiles,
+  IndexSection,
+  Inbox,
+  InspectFolderRequest,
+  LogIndex,
+  LogList,
+  MessageRequest,
+  OpenedFolder,
+  OpenedSignIn,
+  Preview,
+  PreviewRequest,
+  ProjectConfig,
+  ProjectList,
+  ProjectRecord,
+  ReplyReceipt,
+  ReplyRequest,
+  RosterSuggestion,
+  RunOutput,
+  SaveDocumentRequest,
+  SavedDocument,
+  SuggestRosterRequest,
+  TextEncoding,
+  ThreadDocument,
+  ThreadRef,
+  UpdateConnectionRequest,
+  VcsCommits,
+  VcsDiff,
+  VcsStatus,
+} from "./types";
+import { WINDOW_MS, collectRecent } from "../lib/activity";
+
+const enc = encodeURIComponent;
+const p = (id: string) => `/projects/${enc(id)}`;
+
+export const keys = {
+  capabilities: ["capabilities"] as const,
+  connections: ["connections"] as const,
+  connectionStatus: (id: string) => ["connection-status", id] as const,
+  projects: ["projects"] as const,
+  project: (id: string) => ["project", id] as const,
+  agents: (id: string) => ["agents", id] as const,
+  calls: (id: string, agent?: string) => ["calls", id, agent ?? ""] as const,
+  recentCalls: (id: string) => ["calls", id, "", "recent"] as const,
+  logs: (id: string) => ["logs", id] as const,
+  index: (id: string, log: string, section: IndexSection) => ["index", id, log, section] as const,
+  thread: (r: ThreadRef) => ["thread", r.project_id, r.log_id, r.thread_id] as const,
+  inbox: ["inbox"] as const,
+  output: (id: string, run: string, offset: string) => ["output", id, run, offset] as const,
+  /** Prefix of every Git and file read of one folder: invalidate it to refresh a review. */
+  vcs: (id: string, folder: string) => ["vcs", id, folder] as const,
+  /** Prefix of every directory level in the Workspace tree: invalidate it to refresh the tree. */
+  levels: ["files", "list"] as const,
+};
+
+export const useCapabilities = () =>
+  useQuery({ queryKey: keys.capabilities, queryFn: async () => (await get<Capabilities>("/capabilities")).data, staleTime: 60_000 });
+
+export const useConnections = () =>
+  useQuery({ queryKey: keys.connections, queryFn: async () => (await get<ConnectionList>("/connections")).data.items });
+
+const connection = (id: string) => `/connections/${enc(id)}`;
+
+/** For a sign-in the engine asks the CLI itself, which takes a second or two. */
+export const useConnectionStatus = (id: string) =>
+  useQuery({ queryKey: keys.connectionStatus(id), queryFn: async () => (await get<ConnectionStatus>(`${connection(id)}/status`)).data, staleTime: 60_000 });
+
+export const useProjects = () =>
+  useQuery({ queryKey: keys.projects, queryFn: async () => (await get<ProjectList>("/projects?limit=100")).data });
+
+export const useProject = (id: string | undefined) =>
+  useQuery({
+    queryKey: keys.project(id ?? ""),
+    enabled: !!id,
+    queryFn: async () => {
+      const r = await get<ProjectRecord>(p(id!));
+      return { ...r.data, etag: r.etag ?? `"${r.data.revision}"` };
+    },
+  });
+
+export const useAgents = (id: string | undefined) =>
+  useQuery({ queryKey: keys.agents(id ?? ""), enabled: !!id, queryFn: async () => (await get<AgentList>(`${p(id!)}/agents`)).data });
+
+export const useCalls = (id: string | undefined, agent?: string) =>
+  useQuery({
+    queryKey: keys.calls(id ?? "", agent),
+    enabled: !!id,
+    queryFn: async () => (await get<CallList>(`${p(id!)}/calls?limit=100${agent ? `&agent_id=${enc(agent)}` : ""}`)).data,
+  });
+
+/** Every project call made in the activity window, read page by page (bounded; see collectRecent). */
+export const useRecentCalls = (id: string | undefined) =>
+  useQuery({
+    queryKey: keys.recentCalls(id ?? ""),
+    enabled: !!id,
+    queryFn: () => collectRecent(
+      async (cursor) => (await get<CallList>(`${p(id!)}/calls?limit=100${cursor ? `&cursor=${enc(cursor)}` : ""}`)).data,
+      Date.now() - WINDOW_MS,
+    ),
+  });
+
+export const useLogs = (id: string | undefined) =>
+  useQuery({ queryKey: keys.logs(id ?? ""), enabled: !!id, queryFn: async () => (await get<LogList>(`${p(id!)}/logs`)).data });
+
+export const useLogIndex = (id: string | undefined, log: string | undefined, section: IndexSection) =>
+  useQuery({
+    queryKey: keys.index(id ?? "", log ?? "", section),
+    enabled: !!id && !!log,
+    queryFn: async () => (await get<LogIndex>(`${p(id!)}/logs/${enc(log!)}/index?section=${section}&limit=100`)).data,
+  });
+
+export const useThread = (r: ThreadRef | undefined) =>
+  useQuery({
+    queryKey: r ? keys.thread(r) : ["thread", "none"],
+    enabled: !!r,
+    queryFn: async () => (await get<ThreadDocument>(`${p(r!.project_id)}/logs/${enc(r!.log_id)}/threads/${enc(r!.thread_id)}`)).data,
+  });
+
+export const useInbox = () =>
+  useQuery({ queryKey: keys.inbox, queryFn: async () => (await get<Inbox>("/inbox?limit=100")).data, refetchInterval: 30_000 });
+
+export const useRunOutput = (id: string, run: string | undefined, offset: string) =>
+  useQuery({
+    queryKey: keys.output(id, run ?? "", offset),
+    enabled: !!run,
+    queryFn: async () => (await get<RunOutput>(`${p(id)}/runs/${enc(run!)}/output?offset=${offset}&limit=100`)).data,
+    // Output chunks are not in the SSE stream (contract): poll until eof, also when caught up.
+    refetchInterval: (query) => (query.state.data?.eof ? false : 1500),
+  });
+
+// ---- Git and file review (Owner only) ---------------------------------------------------
+
+/** A review must not change under the reader, and must not start from an old copy: nothing refetches
+ *  by itself, and leaving a view drops it. Invalidate keys.vcs(...) to refresh. */
+const REVIEW = { staleTime: Infinity, gcTime: 0, refetchOnReconnect: false, retry: false } as const;
+
+const vcsPath = (id: string, folder: string, rest: string, query: Record<string, string | number | string[] | undefined> = {}) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) for (const x of [v].flat()) if (x !== undefined) q.append(k, String(x));
+  const s = q.toString();
+  return `${p(id)}/folders/${enc(folder)}/${rest}${s && `?${s}`}`;
+};
+
+export const useVcsStatus = (id: string | undefined, folder: string | undefined) =>
+  useQuery({
+    ...REVIEW,
+    queryKey: [...keys.vcs(id ?? "", folder ?? ""), "status"],
+    enabled: !!id && !!folder,
+    queryFn: async () => (await get<VcsStatus>(vcsPath(id!, folder!, "vcs/status"))).data,
+  });
+
+export const useVcsDiff = (id: string | undefined, folder: string | undefined, target: DiffTarget, o: { commit?: string; path?: string; context?: number } = {}) =>
+  useQuery({
+    ...REVIEW,
+    queryKey: [...keys.vcs(id ?? "", folder ?? ""), "diff", target, o.commit ?? "", o.path ?? "", o.context ?? 3],
+    enabled: !!id && !!folder && (target !== "commit" || !!o.commit),
+    queryFn: async () => (await get<VcsDiff>(vcsPath(id!, folder!, "vcs/diff", { target, commit: o.commit, path: o.path, context: o.context }))).data,
+  });
+
+export const useVcsCommits = (id: string | undefined, folder: string | undefined, limit = 20) =>
+  useQuery({
+    ...REVIEW,
+    queryKey: [...keys.vcs(id ?? "", folder ?? ""), "commits", limit],
+    enabled: !!id && !!folder,
+    queryFn: async () => (await get<VcsCommits>(vcsPath(id!, folder!, "vcs/commits", { limit }))).data,
+  });
+
+export const useFileContent = (id: string | undefined, folder: string | undefined, path: string | undefined, rev: FileRev = "worktree") =>
+  useQuery({
+    ...REVIEW,
+    queryKey: [...keys.vcs(id ?? "", folder ?? ""), "file", path ?? "", rev],
+    enabled: !!id && !!folder && !!path,
+    queryFn: async () => (await get<FileContent>(vcsPath(id!, folder!, "files/content", { path, rev }))).data,
+  });
+
+// ---- Workspace files (Owner only) --------------------------------------------------------
+
+const filesPath = (r: FolderRef, rest: string, query: Parameters<typeof vcsPath>[3]) => vcsPath(r.project_id, r.folder_id, `files/${rest}`, query);
+
+const levelsOf = (results: UseQueryResult<FileList>[]) => results.map((r) => ({ data: r.data, error: r.error }));
+/** One level of each directory that is open in the tree, in the order asked. */
+export const useFileLevels = (dirs: FileRef[]) =>
+  useQueries({
+    combine: levelsOf,
+    queries: dirs.map((d) => ({
+      queryKey: [...keys.levels, d.project_id, d.folder_id, d.path],
+      queryFn: async () => (await get<FileList>(filesPath(d, "list", { path: d.path || undefined }))).data,
+    })),
+  });
+
+/** Files of each folder whose name matches q, best first. */
+export const useFindFiles = (folders: FolderRef[], q: string) =>
+  useQueries({
+    queries: folders.map((f) => ({
+      queryKey: ["files", "find", f.project_id, f.folder_id, q],
+      enabled: !!q,
+      gcTime: 0,
+      queryFn: async ({ signal }: { signal: AbortSignal }) => (await get<FoundFiles>(filesPath(f, "find", { q, limit: 50 }), signal)).data,
+    })),
+  });
+
+/** Asks every two seconds, while the page is visible, whether open files changed on disk (50 paths at most).
+ *  askedAt lets the reader drop an answer that is older than its own last save. */
+export const useFileStates = (folder: FolderRef, paths: string[]) =>
+  useQuery({
+    queryKey: ["files", "state", folder.project_id, folder.folder_id, paths],
+    queryFn: async () => {
+      const askedAt = performance.now();
+      return { askedAt, items: (await get<FileStates>(filesPath(folder, "state", { path: paths }))).data.items };
+    },
+    refetchInterval: 2000,
+    refetchOnWindowFocus: "always",
+    retry: false,
+    gcTime: 0,
+  });
+
+export const imageUrl = (r: FileRef) => API_BASE + filesPath(r, "image", { path: r.path });
+
+// Reading and saving are plain calls, not hooks: the text of an open file lives outside React (lib/openFile).
+export const readDocument = async (r: FileRef, encoding?: TextEncoding) =>
+  (await get<FileDocument>(filesPath(r, "document", { path: r.path, encoding }))).data;
+
+export const saveDocument = async (r: FileRef, digest: string, body: SaveDocumentRequest) =>
+  (await put<SavedDocument>(filesPath(r, "document", { path: r.path }), body, { ifMatch: `"${digest}"`, idempotencyKey: idempotencyKey() })).data;
+
+// ---- mutations -------------------------------------------------------------------------
+
+/** Shows a local folder in the Workspace; a folder no project knows yet is registered without agents. */
+export function useOpenFolder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (root: string) => (await post<OpenedFolder>("/projects/open-folder", { root }, { idempotencyKey: idempotencyKey() })).data,
+    onSuccess: (r) => { if (r.created) void qc.invalidateQueries({ queryKey: keys.projects }); },
+  });
+}
+
+/** What the pages show about connections after one changed: names, users and states. */
+function useConnectionsChanged() {
+  const qc = useQueryClient();
+  return (id?: string) => {
+    void qc.invalidateQueries({ queryKey: keys.connections });
+    void qc.invalidateQueries({ queryKey: ["agents"] });
+    if (id) void qc.invalidateQueries({ queryKey: keys.connectionStatus(id) });
+  };
+}
+
+// gcTime 0: a sent key does not stay behind in the memory of finished requests.
+export function useCreateConnection() {
+  const changed = useConnectionsChanged();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: async (v: { body: CreateConnectionRequest; key: string }) => (await post<Connection>("/connections", v.body, { idempotencyKey: v.key })).data,
+    onSuccess: () => changed(),
+  });
+}
+
+export function useUpdateConnection(id: string) {
+  const changed = useConnectionsChanged();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: async (v: { body: UpdateConnectionRequest; key: string }) => (await put<Connection>(connection(id), v.body, { idempotencyKey: v.key })).data,
+    onSuccess: () => changed(id),
+  });
+}
+
+export function useDeleteConnection(id: string) {
+  const changed = useConnectionsChanged();
+  return useMutation({ mutationFn: async (key: string) => (await del(connection(id), { idempotencyKey: key })).data, onSettled: () => changed() });
+}
+
+/** Asks the provider for its list of models: free, and nothing is sent to a model. */
+export const useTestConnection = (id: string) =>
+  useMutation({ mutationFn: async (key: string) => (await post<ConnectionTest>(`${connection(id)}/test`, undefined, { idempotencyKey: key })).data });
+
+/** Opens the CLI's own sign-in in a window on this computer. */
+export const useOpenSignIn = (id: string) =>
+  useMutation({ mutationFn: async (key: string) => (await post<OpenedSignIn>(`${connection(id)}/sign-in`, undefined, { idempotencyKey: key })).data });
+
+export function useSetAgentConnection(projectId: string, agentId: string) {
+  const changed = useConnectionsChanged();
+  return useMutation({
+    mutationFn: async (v: { connection_id: string; start_new_session: boolean; key: string }) =>
+      (await put<AgentView>(`${p(projectId)}/agents/${enc(agentId)}/connection`, { connection_id: v.connection_id, start_new_session: v.start_new_session }, { idempotencyKey: v.key })).data,
+    onSuccess: () => changed(),
+  });
+}
+
+export function useReplyAsOwner() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { ref: ThreadRef; body: ReplyRequest; key: string }) =>
+      (await post<ReplyReceipt>(`${p(v.ref.project_id)}/logs/${enc(v.ref.log_id)}/threads/${enc(v.ref.thread_id)}/reply`, v.body, { idempotencyKey: v.key })).data,
+    onSuccess: (_r, v) => {
+      void qc.invalidateQueries({ queryKey: keys.inbox });
+      void qc.invalidateQueries({ queryKey: keys.thread(v.ref) });
+      void qc.invalidateQueries({ queryKey: ["index", v.ref.project_id, v.ref.log_id] });
+    },
+  });
+}
+
+/** Read-only folder snapshot. Reuse the key to repeat one request; a new key takes a new snapshot. */
+export function useInspectFolder() {
+  return useMutation({
+    mutationFn: async (v: { root: string; key: string }) =>
+      (await post<FolderInspection>("/projects/inspect-folder", { root: v.root } satisfies InspectFolderRequest, { idempotencyKey: v.key })).data,
+  });
+}
+
+/** One model turn that drafts a team; registers nothing. Repeating a key never starts a second turn. */
+export function useSuggestRoster() {
+  return useMutation({
+    mutationFn: async (v: { body: SuggestRosterRequest; key: string }) =>
+      (await post<RosterSuggestion>("/projects/suggest-roster", v.body, { idempotencyKey: v.key })).data,
+  });
+}
+
+export function useCreateProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { config: ProjectConfig; key: string }) => {
+      const r = await post<ProjectRecord>("/projects", v.config, { idempotencyKey: v.key });
+      return { ...r.data, etag: r.etag ?? `"${r.data.revision}"` };
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.projects }),
+  });
+}
+
+export function useUpdateProject(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { config: ProjectConfig; etag: string; key: string }) =>
+      (await put<ProjectRecord>(p(id), v.config, { ifMatch: v.etag, idempotencyKey: v.key })).data,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.project(id) });
+      void qc.invalidateQueries({ queryKey: keys.projects });
+    },
+  });
+}
+
+export function usePreviewProject(id: string) {
+  return useMutation({
+    mutationFn: async (v: { etag: string; key: string; adoptRoster?: boolean }) => {
+      const body: PreviewRequest | undefined = v.adoptRoster ? { adopt_roster: true } : undefined;
+      return (await post<Preview>(`${p(id)}/preview`, body, { ifMatch: v.etag, idempotencyKey: v.key })).data;
+    },
+  });
+}
+
+export function useApplyProject(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { previewId: string; etag: string; key: string }) =>
+      (await post<ProjectRecord>(`${p(id)}/apply`, { preview_id: v.previewId }, { ifMatch: v.etag, idempotencyKey: v.key })).data,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.project(id) });
+      void qc.invalidateQueries({ queryKey: keys.projects });
+    },
+  });
+}
+
+export function useAgentAction(id: string) {
+  const qc = useQueryClient();
+  const invalidate = () => {
+    void qc.invalidateQueries({ queryKey: keys.agents(id) });
+    void qc.invalidateQueries({ queryKey: ["calls", id] });
+  };
+  const a = (agent: string, action: string) => `${p(id)}/agents/${enc(agent)}/${action}`;
+  return {
+    call: useMutation({ mutationFn: async (v: { agent: string; body: CallRequest; key: string }) => (await post<Delivery>(a(v.agent, "call"), v.body, { idempotencyKey: v.key })).data, onSuccess: invalidate }),
+    message: useMutation({ mutationFn: async (v: { agent: string; body: MessageRequest; key: string }) => (await post<Delivery>(a(v.agent, "message"), v.body, { idempotencyKey: v.key })).data, onSuccess: invalidate }),
+    wake: useMutation({ mutationFn: async (v: { agent: string; key: string }) => (await post<Delivery>(a(v.agent, "wake"), undefined, { idempotencyKey: v.key })).data, onSuccess: invalidate }),
+    stop: useMutation({ mutationFn: async (v: { agent: string; key: string }) => (await post<AgentStatus>(a(v.agent, "stop"), undefined, { idempotencyKey: v.key })).data, onSuccess: invalidate }),
+    resumeQueue: useMutation({ mutationFn: async (v: { agent: string; key: string; confirmStopped?: boolean }) => (await post<AgentStatus>(a(v.agent, "resume-queue"), v.confirmStopped ? { confirm_stopped: true } : undefined, { idempotencyKey: v.key })).data, onSuccess: invalidate }),
+    cancel: useMutation({ mutationFn: async (v: { call: string; key: string }) => (await post<Delivery>(`${p(id)}/calls/${enc(v.call)}/cancel`, undefined, { idempotencyKey: v.key })).data, onSuccess: invalidate }),
+  };
+}

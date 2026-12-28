@@ -1,0 +1,2850 @@
+openapi: 3.1.0
+info:
+  title: MAS slice-1 API
+  version: 0.10.0
+  description: |
+    One local machine, loopback
+    only, no login screen. GET /session opens an Owner session (HttpOnly
+    SameSite=Strict cookie and CSRF token) for a caller that proves it was started
+    by the Owner: MAS Desktop with its start secret, or a browser with the one-time
+    token from its start address. Mutations validate token and Host/Origin.
+    No wildcard CORS. Agent bearer credentials are local, scoped to a project,
+    agent and active run, supplied by the supervisor, never by this browser API.
+    Requests cannot set caller identity. Protected reads accept the browser
+    session; only explicitly listed operations also accept a scoped agent.
+
+    All mutating operations require Idempotency-Key. Scope keys by principal,
+    method and canonical path; retain receipts for 7 days. Same key/body returns
+    the original status/body without effects; different body returns 409.
+    Resolve an existing key before revision checks. In-flight duplicates return
+    409 operation_in_progress. Ambiguous side effects return 409 uncertain;
+    reconcile before retry, never launch/append twice. After key expiry a caller
+    must reconcile existing resources before submitting a new key.
+
+    ETags are strong quoted revision tokens. PUT requires If-Match; no wildcard.
+    Missing required header is 428, stale revision is 409 revision_conflict.
+    All errors use Error, including validation errors (not FastAPI's default).
+    Common statuses: 400 invalid cursor, 401 expired local/scoped credential,
+    403 forbidden/CSRF, 404 unknown resource, 409 conflict, 410 expired output,
+    413 too large, 422 schema/capability, 428 precondition required, 429 queue
+    limit, 503 unavailable dependency. No automatic model fallback.
+
+    event_cursor accompanies snapshots; it is a decimal string from the same
+    committed projection. File data is indexed with freshness, not claimed to
+    be an atomic view of an external filesystem. Cursor pagination is bounded
+    and stable for a traversal; invalid/expired cursors require a fresh list.
+    Config save and file apply are separate. Registration/config edits never
+    start agents. Dispatch requires current config to be applied and usable.
+servers:
+  - url: /api/v1
+security:
+  - LocalSession: []
+paths:
+  /session:
+    get:
+      operationId: getSession
+      security: []
+      summary: Open or read the Owner session
+      parameters:
+        - name: X-MAS-Owner-Secret
+          in: header
+          required: false
+          description: >-
+            Start secret of an engine started by MAS Desktop. Its main process adds
+            the header to requests of the app's main frame; page code never sees it.
+          schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+        - name: X-MAS-Start-Token
+          in: header
+          required: false
+          description: One-time token from the fragment of the start address that mas web and mas serve print.
+          schema: {type: string, minLength: 32, maxLength: 128}
+      description: |
+        A valid cookie returns the same session/token without rotating other tabs.
+        Otherwise the caller must send the start secret or an unused start token;
+        without one the answer is 401 owner_session_required. Sessions live in
+        memory for seven days at most and end with the engine, so every start of
+        the engine needs a new proof. This read is exempt from Idempotency-Key and
+        CSRF; it does not change project state.
+        Validate loopback Host and, when present, Origin before issuing tokens.
+        Reject cross-site Fetch Metadata. Requests without Origin must be local
+        same-origin requests or local non-browser clients. Never allow wildcard
+        CORS or reflect arbitrary origins. Cookie is host-only, Path=/,
+        HttpOnly, SameSite=Strict (Secure when served over HTTPS).
+        Local backend setting dev_allowed_origins defaults to [] and accepts
+        only explicit loopback HTTP(S) origins, e.g. http://127.0.0.1:5173.
+        It extends the Origin allowlist for Vite's /api proxy, not Host trust,
+        bind address or remote access. The proxy must forward Set-Cookie and
+        rewrite upstream Host to the backend host; no cross-origin CORS needed.
+        Another local process has no session unless it reads the Owner's private
+        files or memory. Never accept dev_allowed_origins from portable project JSON.
+      responses:
+        '200':
+          description: Local session available; token must not be cached or logged.
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+            Set-Cookie:
+              description: mas_session issued only when needed, with attributes above.
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [csrf_token, expires_at]
+                properties:
+                  csrf_token: {type: string, minLength: 32, maxLength: 256}
+                  expires_at: {$ref: '#/components/schemas/Timestamp'}
+        default: {$ref: '#/components/responses/Error'}
+  /health:
+    get:
+      operationId: getHealth
+      security: []
+      summary: Local service health without sensitive project data
+      parameters:
+        - in: header
+          name: X-MAS-Instance-Probe
+          required: false
+          description: Optional instance token from the local state directory, used by mas web to verify the listener.
+          schema: {type: string}
+      responses:
+        '200':
+          description: The service is responding. Adapters may still be unavailable.
+          headers:
+            X-MAS-Instance-Match:
+              description: Present only when the probe matches the running service's configured instance token.
+              schema: {type: string, enum: ['true']}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, api_version]
+                properties:
+                  status: {type: string, enum: [ok, degraded]}
+                  api_version: {const: 'v1'}
+        default: {$ref: '#/components/responses/Error'}
+  /service:
+    get:
+      operationId: getService
+      security: [{LocalSession: []}, {InstanceToken: []}]
+      summary: What would be interrupted if the engine stopped now
+      responses:
+        '200':
+          description: Active runs, queued work and open Owner terminals of every project.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServiceStatus'}
+        default: {$ref: '#/components/responses/Error'}
+  /service/stop:
+    post:
+      operationId: stopService
+      security: [{LocalSession: [], CsrfToken: []}, {InstanceToken: []}]
+      summary: Stop the engine cleanly
+      description: |
+        From now on nothing is dispatched; queued work stays queued for the next
+        start. runs=finish waits for the active runs, runs=cancel cancels them as
+        the Owner's cancel does. A later cancel may follow a finish. Then event
+        streams end, the database closes and the process exits. Owner terminals
+        stay open. Repeating the request is harmless.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [runs]
+              properties:
+                runs: {type: string, enum: [finish, cancel]}
+      responses:
+        '202':
+          description: The engine is stopping. The connection may close at any time after this answer.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServiceStatus'}
+        default: {$ref: '#/components/responses/Error'}
+  /service/start-token:
+    post:
+      operationId: createStartToken
+      security: [{InstanceToken: []}]
+      summary: One-time token for another browser start address
+      description: |
+        Used by mas web when the engine already runs. The engine keeps only a hash
+        and forgets it after one use. Exempt from Idempotency-Key: every call gives
+        a new token and no receipt may store one.
+      responses:
+        '201':
+          description: Put the token in the fragment of the start address, never in a query.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [start_token]
+                properties:
+                  start_token: {type: string, minLength: 32, maxLength: 128}
+        default: {$ref: '#/components/responses/Error'}
+  /capabilities:
+    get:
+      operationId: getCapabilities
+      summary: Installed adapter support and machine-wide limits
+      responses:
+        '200':
+          description: Includes unavailable/planned adapters with explicit reasons.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Capabilities'}
+        default: {$ref: '#/components/responses/Error'}
+  /connections:
+    get:
+      operationId: listConnections
+      security: [{LocalSession: []}]
+      summary: The CLIs' own sign-ins and the stored API keys
+      description: |
+        The sign-ins of claude, codex, agy and opencode always exist; their
+        connection_id is the agent type. Stored keys follow, by name. No answer
+        ever holds a key, only its last 4 characters.
+      responses:
+        '200':
+          description: Every connection a chat or an agent can use.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Connection'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createConnection
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Store an API key, or a model address that needs none
+      description: |
+        The key goes to Windows Credential Manager. The database and the receipt
+        of this request keep only the name and the last 4 characters. Without
+        that store nothing is saved: 503 key_store_unavailable. 409 name_taken.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateConnectionRequest'}
+      responses:
+        '201':
+          description: Stored. Nothing was sent to the provider.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Connection'}
+        default: {$ref: '#/components/responses/Error'}
+  /connections/{connection_id}:
+    parameters: [{$ref: '#/components/parameters/ConnectionId'}]
+    put:
+      operationId: updateConnection
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Rename a stored connection, replace its key or change its address
+      description: |
+        Without key the stored one stays. A new base_url needs the key again (422
+        key_required), so a stored key never goes to an address it was not
+        entered for. The CLIs' sign-ins cannot be changed here.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateConnectionRequest'}
+      responses:
+        '200':
+          description: The changed connection. Running work keeps what it started with.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Connection'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteConnection
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Delete a stored connection together with its key
+      description: |
+        409 connection_in_use names the agents that still use it: choose another
+        connection for them first. Chats keep their text and need another
+        connection for their next question.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '200':
+          description: The key is gone from Windows Credential Manager too.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [connection_id, deleted]
+                properties:
+                  connection_id: {$ref: '#/components/schemas/Id'}
+                  deleted: {const: true}
+        default: {$ref: '#/components/responses/Error'}
+  /connections/{connection_id}/status:
+    parameters: [{$ref: '#/components/parameters/ConnectionId'}]
+    get:
+      operationId: getConnectionStatus
+      security: [{LocalSession: []}]
+      summary: Is this connection ready to use?
+      description: |
+        For a sign-in: asks the CLI itself, in an empty folder and without any key
+        in its environment. This is not a model run and costs nothing. Its token
+        files are never read. For a stored key: whether the key is still there.
+      responses:
+        '200':
+          description: The state just now. A run checks again before it sends anything.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConnectionStatus'}
+        default: {$ref: '#/components/responses/Error'}
+  /connections/{connection_id}/test:
+    parameters: [{$ref: '#/components/parameters/ConnectionId'}]
+    post:
+      operationId: testConnection
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Test a stored key or address without a model run
+      description: |
+        Asks the provider for its list of models, which is free. If the list also
+        comes without the key, the address does not check keys there, and
+        key_checked is false: only a first question proves such a key. 422
+        unsupported_capability for a sign-in; use its status.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '200':
+          description: The result; a refused key is a result too, not an error.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConnectionTest'}
+        default: {$ref: '#/components/responses/Error'}
+  /connections/{connection_id}/sign-in:
+    parameters: [{$ref: '#/components/parameters/ConnectionId'}]
+    post:
+      operationId: openSignIn
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Open the vendor's own sign-in in a terminal window
+      description: |
+        Starts the sign-in command of the unmodified CLI in a window of the Owner.
+        MAS sees neither the login page nor the token. Ask for the status again
+        when the window is done.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '202':
+          description: The window is open.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [opened, command]
+                properties:
+                  opened: {const: true}
+                  command: {type: string, description: 'What runs in the window, for example "claude auth login".'}
+        default: {$ref: '#/components/responses/Error'}
+  /connections/{connection_id}/models:
+    parameters: [{$ref: '#/components/parameters/ConnectionId'}]
+    get:
+      operationId: listModels
+      security: [{LocalSession: []}]
+      summary: Models this connection offers, asked from the CLI or the provider for free
+      responses:
+        '200':
+          description: Suggestions. A model that is missing here can still be typed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/ModelOption'}}
+        default: {$ref: '#/components/responses/Error'}
+  /projects:
+    get:
+      operationId: listProjects
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+      responses:
+        '200':
+          description: Registered project summaries.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/ProjectSummary'}}
+                  next_cursor: {$ref: '#/components/schemas/NullableCursor'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createProject
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Owner registers a new draft and supplies project.id. Existing canonical
+        root or ID conflicts. No project files are written until apply; runtime
+        registry stores the draft. No git init, installs, or process launch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'project.schema.json'}
+      responses:
+        '201': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/inspect-folder:
+    post:
+      operationId: inspectFolder
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Owner-only inspection of a canonical local directory. Returns validated
+        draft configurations without registering a project or writing to the
+        directory. Use a new key to refresh the snapshot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [root]
+              properties:
+                root: {$ref: 'project.schema.json#/$defs/LocalRoot'}
+      responses:
+        '200':
+          description: Folder snapshot and suggested Quick Task configurations.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FolderInspection'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/open-folder:
+    post:
+      operationId: openFolder
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Open a local folder in the Workspace
+      description: |
+        A folder that a project already registers opens as it is, with its team
+        unchanged. Any other folder is registered as a project without logs,
+        levels or agents. Nothing is written into the folder.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [root]
+              properties:
+                root: {$ref: 'project.schema.json#/$defs/LocalRoot'}
+      responses:
+        '200':
+          description: The project and folder to show.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OpenedFolder'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/suggest-roster:
+    post:
+      operationId: suggestRoster
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Owner-only draft. False consent returns 422 consent_required before folder
+        access. With neither adapter mode enabled, returns 503 adapter_disabled.
+        Real mode sends the task and at most 200 relative paths (depth <= 2)
+        to Claude with tools and MCP disabled. No file contents or absolute root
+        are included. Fake mode simulates the request locally.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SuggestRosterRequest'}
+      responses:
+        '200':
+          description: Validated proposal for Owner review. No project is registered.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RosterSuggestion'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}]
+    get:
+      operationId: getProject
+      responses:
+        '200': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: updateProject
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      description: |
+        Owner replaces desired config, preserving project.id/root. Save a new
+        draft revision only; preview/apply writes project intent/generated files.
+        Unapplied changes block new dispatch. Current runs keep their launch
+        policy snapshot; reject ownership/policy removal affecting a live run
+        with 409 active_run_conflict. No roster changes through agent credentials.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: 'project.schema.json'}
+      responses:
+        '200': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/vcs/status:
+    get:
+      operationId: getVcsStatus
+      security: [{LocalSession: []}]
+      summary: List changed files relative to the registered folder
+      parameters:
+        - {$ref: '#/components/parameters/ProjectId'}
+        - {$ref: '#/components/parameters/FolderId'}
+      responses:
+        '200':
+          description: Up to 256 index and worktree changes, excluding handoff logs. Check truncated. Outside a Git worktree, files is empty and branch and head_sha are null.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VcsStatus'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/vcs/diff:
+    get:
+      operationId: getVcsDiff
+      security: [{LocalSession: []}]
+      description: |
+        Compare worktree against index (unstaged), index against HEAD (staged),
+        worktree against HEAD (head), or one commit against its first parent
+        (empty tree for a root commit). Only unstaged and head include synthetic
+        untracked patches. Excludes handoff logs. Optional path selects one
+        folder-relative file, including either side of a rename. Patches are
+        inert text capped at 256 KiB each and the JSON response at 1 MiB.
+        At most 256 changes are returned. Use path to narrow an incomplete review.
+      parameters:
+        - {$ref: '#/components/parameters/ProjectId'}
+        - {$ref: '#/components/parameters/FolderId'}
+        - name: target
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/DiffTarget'}
+        - name: commit
+          in: query
+          description: Required only for target=commit.
+          schema: {type: string, pattern: '^[0-9a-fA-F]{7,64}$'}
+        - name: path
+          in: query
+          schema: {$ref: '#/components/schemas/ReviewPath'}
+        - name: context
+          in: query
+          schema: {type: integer, minimum: 0, maximum: 15, default: 3}
+      responses:
+        '200':
+          description: Bounded patches and a snapshot of the reviewed paths.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VcsDiff'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/vcs/commits:
+    get:
+      operationId: getVcsCommits
+      security: [{LocalSession: []}]
+      summary: List recent commits affecting this folder
+      parameters:
+        - {$ref: '#/components/parameters/ProjectId'}
+        - {$ref: '#/components/parameters/FolderId'}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+      responses:
+        '200':
+          description: Newest first, empty before the first commit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VcsCommits'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/files/content:
+    get:
+      operationId: getFileContent
+      security: [{LocalSession: []}]
+      summary: Read up to 512 KiB of a regular file as inert UTF-8 text
+      parameters:
+        - {$ref: '#/components/parameters/ProjectId'}
+        - {$ref: '#/components/parameters/FolderId'}
+        - name: path
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/ReviewPath'}
+        - name: rev
+          in: query
+          schema: {type: string, enum: [worktree, HEAD], default: worktree}
+      responses:
+        '200':
+          description: Binary files have null content. LFS pointers are never expanded.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FileContent'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/files/list:
+    get:
+      operationId: listFiles
+      security: [{LocalSession: []}]
+      summary: List one directory level of a registered folder
+      parameters:
+        - {$ref: '#/components/parameters/ProjectId'}
+        - {$ref: '#/components/parameters/FolderId'}
+        - name: path
+          in: query
+          description: Directory inside the folder; omit it for the folder itself.
+          schema: {$ref: '#/components/schemas/ReviewPath'}
+      responses:
+        '200':
+          description: Directories first, then files, by name. Links are listed but never followed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FileList'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/files/find:
+    get:
+      operationId: findFiles
+      security: [{LocalSession: []}]
+      summary: Find files by name
+      description: |
+        Matches the letters of q in order, ignoring case; best matches first.
+        Hidden directories (see FileEntry.hidden) and links are not searched.
+      parameters:
+        - {$ref: '#/components/parameters/ProjectId'}
+        - {$ref: '#/components/parameters/FolderId'}
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 200}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: truncated means the folder holds more files than the search reads.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FoundFiles'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/files/state:
+    get:
+      operationId: getFileStates
+      security: [{LocalSession: []}]
+      summary: Tell whether open files changed on disk and who could change them
+      parameters:
+        - {$ref: '#/components/parameters/ProjectId'}
+        - {$ref: '#/components/parameters/FolderId'}
+        - name: path
+          in: query
+          required: true
+          description: Repeat the parameter for each open file.
+          schema: {type: array, minItems: 1, maxItems: 50, items: {$ref: '#/components/schemas/ReviewPath'}}
+      responses:
+        '200':
+          description: One entry per path, in the order asked.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/FileState'}}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/files/image:
+    get:
+      operationId: getImage
+      security: [{LocalSession: []}]
+      summary: Image of the folder for a Markdown preview
+      description: |
+        PNG, JPEG, GIF, WebP, BMP, ICO, AVIF and SVG files up to 20 MiB, recognised
+        by name and content. Sent with Content-Security-Policy sandbox and nosniff,
+        so an image can never act as a page or script.
+      parameters:
+        - {$ref: '#/components/parameters/ProjectId'}
+        - {$ref: '#/components/parameters/FolderId'}
+        - name: path
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/ReviewPath'}
+      responses:
+        '200':
+          description: The unchanged bytes of the file.
+          headers:
+            Content-Security-Policy:
+              schema: {type: string}
+          content:
+            image/*:
+              schema: {type: string, format: binary}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/files/document:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/FolderId'}
+      - name: path
+        in: query
+        required: true
+        schema: {$ref: '#/components/schemas/ReviewPath'}
+    get:
+      operationId: getDocument
+      security: [{LocalSession: []}]
+      summary: Read a whole file of up to 5 MiB for the Workspace
+      parameters:
+        - name: encoding
+          in: query
+          description: The Owner's choice; omit it to detect the encoding. 422 encoding_mismatch if the file cannot be read with it.
+          schema: {$ref: '#/components/schemas/TextEncoding'}
+      responses:
+        '200':
+          description: Treat the content as inert text.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FileDocument'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: saveDocument
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Save an existing file, only if it is still the version that was opened
+      description: |
+        If-Match carries the digest of the opened version. The service locks the
+        file, compares it with that version and only then moves it away; the new
+        file takes the name only while it is free. If another program changed the
+        file, nothing is written and the answer is 409 file_changed. Encoding, BOM,
+        permissions and attributes stay; line endings are written as sent. Text
+        that the encoding cannot hold is refused with 422 unencodable_text, naming
+        the places. 409 file_busy (retryable) means another program holds the file
+        open. Never creates a file: 404 when it is gone. Request bodies of this
+        route may hold 12 MiB. A repeated request whose text is already on disk
+        succeeds without writing; receipts never store file text.
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveDocumentRequest'}
+      responses:
+        '200':
+          description: The file on disk now holds exactly this text.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedDocument'}
+        '409':
+          description: Nothing was overwritten. file_changed carries the version on disk, so both can be shown.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SaveConflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/chats:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/FolderId'}
+    get:
+      operationId: listChats
+      security: [{LocalSession: []}]
+      responses:
+        '200':
+          description: The chats of this folder, last used first.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Chat'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createChat
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Start a chat about this folder
+      description: |
+        A chat can read the folder but never changes it, and MAS writes nothing
+        into it. 422 unsupported_connection if the connection cannot chat.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateChatRequest'}
+      responses:
+        '201':
+          description: An empty chat. Nothing was sent.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Chat'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/chats/{chat_id}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/FolderId'}
+      - {$ref: '#/components/parameters/ChatId'}
+    get:
+      operationId: getChat
+      security: [{LocalSession: []}]
+      responses:
+        '200':
+          description: The whole chat, oldest message first.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChatDocument'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: updateChat
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Rename a chat, or choose what answers its next question
+      description: |
+        Only the named fields change. Another connection gets the whole earlier
+        conversation with the next question, so it needs confirmed: true when the
+        chat already has messages; otherwise 409 confirmation_needed. 409
+        chat_busy while an answer is running.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateChatRequest'}
+      responses:
+        '200':
+          description: The changed chat.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Chat'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteChat
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Delete a chat from MAS
+      description: |
+        409 chat_busy while an answer is running. A CLI keeps its own history of
+        the conversation; MAS does not touch that.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '200':
+          description: Its messages are gone from the MAS database.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [chat_id, deleted]
+                properties:
+                  chat_id: {$ref: '#/components/schemas/Id'}
+                  deleted: {const: true}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/chats/{chat_id}/messages:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/FolderId'}
+      - {$ref: '#/components/parameters/ChatId'}
+    post:
+      operationId: sendChatMessage
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Ask a question
+      description: |
+        text is sent to the model exactly as given, together with the earlier
+        messages and ChatDocument.instructions, and nothing else. Just before that
+        MAS checks which login the connection will really use; if it is not the
+        chosen one or not clear, nothing is sent and the answer fails with
+        login_unclear. No other model or connection steps in. 409 chat_busy while
+        an answer is running.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SendChatMessageRequest'}
+      responses:
+        '202':
+          description: Both messages are stored. Follow the answer with getChatMessage.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [question, answer]
+                properties:
+                  question: {$ref: '#/components/schemas/ChatMessage'}
+                  answer: {$ref: '#/components/schemas/ChatMessage'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/chats/{chat_id}/messages/{message_id}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/FolderId'}
+      - {$ref: '#/components/parameters/ChatId'}
+      - {$ref: '#/components/parameters/MessageId'}
+    get:
+      operationId: getChatMessage
+      security: [{LocalSession: []}]
+      summary: Follow an answer while it is written
+      parameters:
+        - name: after
+          in: query
+          description: |
+            The version the page already shows. The request then waits until there is
+            a newer one, at most 20 seconds, and returns the message as it is then.
+            Ask again while state is running.
+          schema: {type: integer, minimum: 0}
+      responses:
+        '200':
+          description: The whole message, not a part of it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChatMessage'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/folders/{folder_id}/chats/{chat_id}/messages/{message_id}/stop:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/FolderId'}
+      - {$ref: '#/components/parameters/ChatId'}
+      - {$ref: '#/components/parameters/MessageId'}
+    post:
+      operationId: stopChatMessage
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Stop an answer; the text so far stays
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '200':
+          description: The message, stopped or already finished.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChatMessage'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/preview:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}]
+    post:
+      operationId: previewProject
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      description: |
+        Read configured files and persist a preview receipt only. No project
+        writes or commands. Receipt binds desired revision and input hashes
+        (including nonexistence) and expires after 15 minutes. Paths
+        resolve only inside registered local folders. Large diffs fail visibly.
+        When Agent.prompt_file is omitted, preview proposes creation of
+        <cwd_folder>/.agents/mas/prompts/<agent_id>.md from the versioned preamble
+        plus the exact role text. Apply creates it only if absent. An existing
+        default prompt is preserved and preview reports unchanged plus a warning
+        if role/preamble differs; no silent overwrite. Explicit prompt_file must
+        already exist/read as text or preview reports conflict. Resolved prompt
+        must be readable by the agent and reserved against another generator.
+        Each log seeds missing handoff files. Existing seeds are unchanged
+        and excluded from apply hash checks. MAS manages only the invocation
+        mode and Members block in ROSTER.md. Unmanaged, duplicate or edited
+        sections conflict unless the Owner requests adoption and reviews the
+        replacement diff. An omitted body leaves adoption disabled.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                adopt_roster: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Exact file effects, conflicts and coverage warnings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preview'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/apply:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}]
+    post:
+      operationId: applyProject
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      description: |
+        Synchronously apply the named unexpired preview, rechecking revision and
+        every input hash. Conflict -> 409, no blind overwrite. Journal per-file
+        atomic changes/backups; a partial filesystem failure sets apply_failed
+        and blocks launches. A retry reconciles that journal. Does not start any
+        agent. Requires no active project run that could write affected files.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [preview_id]
+              properties:
+                preview_id: {$ref: '#/components/schemas/Id'}
+      responses:
+        '200': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/agents:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}]
+    get:
+      operationId: listAgents
+      security: [{LocalSession: []}, {AgentBearer: []}]
+      description: Agent credentials see only their registered project.
+      responses:
+        '200':
+          description: All configured agents, bounded by the project's 256-agent schema limit.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, event_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/AgentView'}}
+                  event_cursor: {$ref: '#/components/schemas/EventCursor'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/agents/{agent_id}/connection:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/AgentId'}
+    put:
+      operationId: setAgentConnection
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Choose what pays for this agent
+      description: |
+        Kept in the MAS database, never in the project's JSON. Without a choice an
+        agent uses the sign-in of its own CLI. 422 unsupported_connection if the
+        connection's agent_harnesses do not hold the agent's type. A conversation
+        begun with one login is not continued with another: an agent that has a
+        session needs start_new_session: true, otherwise 409 new_session_needed.
+        409 agent_busy while it works, waits in an Owner terminal or is unknown.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [connection_id]
+              properties:
+                connection_id: {$ref: '#/components/schemas/Id'}
+                start_new_session: {type: boolean, default: false}
+      responses:
+        '200':
+          description: The agent with its new connection.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentView'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/agents/{agent_id}/call:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/AgentId'}
+    post:
+      operationId: callAgent
+      security: [{LocalSession: [], CsrfToken: []}, {AgentBearer: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Thread-first delivery. Caller derived from credential. Enforce invocation,
+        call edge, log membership, target and chain limits at acceptance and dispatch.
+        Member target requires thread_ref; helper target requires brief and a
+        member sponsor. Qualified thread/brief must resolve in this project.
+        Agent bearer derives parent/correlation/depth from its active run.
+        Busy queues FIFO; unknown liveness holds dispatch. Manual/relay target
+        becomes awaiting_manual and never spawns. Planned adapter returns 422.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CallRequest'}
+      responses:
+        '202': {$ref: '#/components/responses/Delivery'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/agents/{agent_id}/message:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/AgentId'}
+    post:
+      operationId: messageAgent
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Owner text is preserved exactly. For a member, append to the supplied
+        AGENT thread or create an Owner-origin AGENT request in log_id before
+        enqueueing. log_id is mandatory without thread_ref; target must be a
+        member of that log. Use the dedicated reply endpoint for ASK answers.
+        Delivery.thread_ref returns the selected/created thread. The UI retains
+        it and supplies it on follow-ups: a supplied thread_ref appends to that
+        same conversation and never creates another thread for each message.
+        Journal append + sync + enqueue; partial/ambiguous writes block retry
+        until reconciled. No typing into a running terminal. Helper messaging
+        uses call with a bounded brief instead (422 for this route).
+        All call, message and explicit wake deliveries have service-assigned
+        purpose=task; requests cannot set purpose.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MessageRequest'}
+      responses:
+        '202': {$ref: '#/components/responses/Delivery'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/agents/{agent_id}/wake:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/AgentId'}
+    post:
+      operationId: wakeAgent
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Queue a bounded reorientation listing waiting qualified threads. No new
+        task invented. Empty inbox -> 409 no_pending_work. Paused queue -> 409
+        queue_paused; wake never implicitly resumes it. Member targets only.
+      responses:
+        '202': {$ref: '#/components/responses/Delivery'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/agents/{agent_id}/stop:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/AgentId'}
+    post:
+      operationId: stopAgent
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Persist queue_paused=true and cancellation intent for the active managed
+        run before returning. 200 acknowledges that state, not process exit.
+        State stays stopping until observed exit; unknown/external runs report
+        unknown with a reason and are not killed by name/PID guess. Never erase
+        session history. Queued work remains pending.
+      responses:
+        '200': {$ref: '#/components/responses/AgentControl'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/agents/{agent_id}/resume-queue:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/AgentId'}
+    post:
+      operationId: resumeAgentQueue
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Owner only. Without a body, clear pause after validation; stopping/unknown -> 409.
+        Optional confirm_stopped=true is the Owner's explicit assertion that the old
+        process and terminal have stopped. Only accepted for unknown status; known
+        active managed tasks, owned terminals or detected external sessions -> 409 agent_busy.
+        Preserve the session ID/generation, close stale window reservations, record
+        the confirmation, and end uncertain deliveries as failed with process_outcome
+        unknown and reason owner_confirmed_stopped. Their Run outcome remains unknown.
+        Clear the active run and queue pause; queued work may then dispatch. No process
+        adoption/termination and no automatic retry of the uncertain delivery.
+        The Owner must verify stopped processes; a missing scan result is not proof.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ResumeQueueRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/AgentControl'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/agents/{agent_id}/resume-window:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/AgentId'}
+    post:
+      operationId: resumeAgentWindow
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Owner-only, no body. Open a Windows PowerShell window or a private,
+        detached tmux session on macOS or Linux. Start in the agent's
+        working folder and resume its current explicit session ID with
+        its model, permissions and provider configuration. No prompt is sent.
+        Requires an applied configuration and explicitly enabled real adapters.
+        No session -> 422 no_session; unsupported platform/harness -> 422
+        unsupported_capability; active/uncertain/external writer -> 409 agent_busy.
+        A reservation is committed before launch and holds managed deliveries
+        queued while the terminal process lives, including harness startup.
+        On a local POSIX desktop MAS also tries to launch a viewer. Viewer failure
+        still returns 202 with gui_attached false and a manual attach_command.
+        Detaching from tmux keeps the reservation until the original pane exits.
+        A Windows window or tmux session launch failure releases it and returns
+        503 terminal_unavailable. An ambiguous launch returns 409 uncertain
+        and leaves the queue paused. Stop never kills the Owner's terminal.
+        Service restart leaves outstanding reservations unknown/paused for manual
+        reconciliation; no process adoption or guessed release. A receipt replay
+        returns the same 202 without opening another window, even after it closes.
+        MAS neither captures terminal output nor creates a managed Run for this
+        Owner session. It does not provide a managed-run agent bearer token.
+      responses:
+        '202':
+          description: Terminal launch accepted, not proof of harness initialization or a model turn.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResumeWindowReceipt'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/calls:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}]
+    get:
+      operationId: listCalls
+      security: [{LocalSession: []}, {AgentBearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - name: agent_id
+          in: query
+          schema: {$ref: '#/components/schemas/Id'}
+      description: |
+        Agent scope sees only calls it sent/received; newest created first, ID tie-break.
+        Each list item also contains caller, run_started_at and run_finished_at,
+        derived from durable delivery input and run records. Null times mean no
+        start/finish was recorded. These history fields are optional on Delivery
+        elsewhere (mutation receipts, individual calls and SSE are unchanged).
+        Pagination snapshots freeze history metadata too. Cursors issued before
+        0.3 return invalid_cursor; restart the list after upgrading.
+      responses:
+        '200':
+          description: Durable delivery receipts, not provider transcripts.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor, event_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Delivery'}}
+                  next_cursor: {$ref: '#/components/schemas/NullableCursor'}
+                  event_cursor: {$ref: '#/components/schemas/EventCursor'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/calls/{call_id}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/CallId'}
+    get:
+      operationId: getCall
+      security: [{LocalSession: []}, {AgentBearer: []}]
+      description: Agent scope can read its sent/received calls only.
+      responses:
+        '200': {$ref: '#/components/responses/Delivery'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/calls/{call_id}/cancel:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/CallId'}
+    post:
+      operationId: cancelCall
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Pending -> cancelled. Active -> persist cancellation request (reason
+        cancellation_requested) and stop that run; do not mark cancelled until
+        observed. Terminal calls return unchanged. uncertain -> 409. Other
+        queued deliveries may proceed; stopAgent pauses the entire queue.
+      responses:
+        '200': {$ref: '#/components/responses/Delivery'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/logs:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}]
+    get:
+      operationId: listLogs
+      security: [{LocalSession: []}, {AgentBearer: []}]
+      description: Agent scope returns only logs of which it is a member.
+      responses:
+        '200':
+          description: Configured logs with indexed freshness, including unavailable logs.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, event_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/LogView'}}
+                  event_cursor: {$ref: '#/components/schemas/EventCursor'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/logs/{log_id}/index:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/LogId'}
+    get:
+      operationId: getLogIndex
+      security: [{LocalSession: []}, {AgentBearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - name: section
+          in: query
+          schema: {type: string, enum: [awaiting_owner, open, history, all], default: open}
+      description: |
+        Parsed index section, page ordered as the file (newest first). Member
+        scope required for agent reads. Unavailable without cached data -> 503;
+        stale cached data remains visible with freshness. No implicit sync/write.
+      responses:
+        '200':
+          description: Index revision plus bounded rows for the requested section.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LogIndex'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/logs/{log_id}/threads/{thread_id}:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/LogId'}
+      - {$ref: '#/components/parameters/ThreadId'}
+    get:
+      operationId: getThread
+      security: [{LocalSession: []}, {AgentBearer: []}]
+      description: Member scope for agent reads. Render markdown as untrusted content; disable raw HTML.
+      responses:
+        '200':
+          description: Original markdown and parsed metadata; parse errors remain visible.
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ThreadDocument'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/logs/{log_id}/threads/{thread_id}/reply:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/LogId'}
+      - {$ref: '#/components/parameters/ThreadId'}
+    post:
+      operationId: replyAsOwner
+      security: [{LocalSession: [], CsrfToken: []}]
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      description: |
+        Force frm=Owner, clock stamp and status=answered through handoff.py.
+        Live ASK threads only; never auto-close. Compare expected_revision before
+        append; detected conflict -> 409. Preserve body verbatim. Journal append,
+        sync and optional wake so retry cannot duplicate a known committed answer.
+        Direct external CLI writers are a known race; no multi-writer guarantee.
+        Invalid/unauthorized wake target rejects before append. Wake of a paused
+        agent remains queued; unavailable planned adapter rejects before append.
+        A later enqueue failure leaves reply committed and reports wake_state=failed,
+        allowing explicit wake; do not resubmit the answer under a fresh key.
+        Optional wake creates purpose=notification, bound to the ASK actually
+        answered, even when no other work is pending. It does not require a new
+        comment in that ASK. Successful process completion means only that the
+        notification turn finished, not that the answer was acted upon. Paused
+        queues retain the notification without resuming. Manual targets remain
+        awaiting_manual; process failure, cancellation and uncertainty retain
+        their actual outcomes. Only this route creates notification deliveries.
+        Echo review_snapshot from a complete diff to bind the reply to that
+        folder, HEAD and reviewed files. Drift returns 409 snapshot_changed
+        before append or wake. Invalid, empty or truncated snapshots return 422.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReplyRequest'}
+      responses:
+        '201':
+          description: Durable Owner comment; optional wake is independently reported.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReplyReceipt'}
+        '409':
+          description: snapshot_changed requires a fresh diff. Thread revision and idempotency conflicts also return 409.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /inbox:
+    get:
+      operationId: getInbox
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+      description: |
+        Live ASK threads awaiting Owner across registered projects, oldest first,
+        qualified reference tie-break. Answered-by-Owner items leave this inbox
+        but remain in log history. Unavailable logs are listed as sources so an
+        empty items array cannot imply nothing is waiting everywhere.
+      responses:
+        '200':
+          description: Pending questions and source freshness.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor, sources]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/ThreadSummary'}}
+                  next_cursor: {$ref: '#/components/schemas/NullableCursor'}
+                  sources: {type: array, items: {$ref: '#/components/schemas/LogView'}}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/events:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}]
+    get:
+      operationId: streamProjectEvents
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema: {$ref: '#/components/schemas/EventCursor'}
+        - name: after
+          in: query
+          schema: {$ref: '#/components/schemas/EventCursor'}
+      description: |
+        text/event-stream; each data is ProjectEvent, id is event_id, event is
+        type. after bootstraps native EventSource; on reconnect Last-Event-ID
+        takes precedence. Omitted cursor starts with future events, not history.
+        Replay strictly after cursor, then live; clients dedupe IDs. Send comment
+        heartbeat at most 15 seconds apart. Retention gap/ahead/rebuilt store ->
+        stream.reset_required then close. Client closes, refetches project and
+        visible resources, opens from project.event_cursor. Slow clients are
+        disconnected and replay. No run output chunks in this durable stream.
+        A session expiry closes the stream; rebootstrap from the local UI.
+      responses:
+        '200':
+          description: SSE framing around JSON event envelopes, not a JSON response body.
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-cache}
+          content:
+            text/event-stream:
+              schema: {type: string}
+              x-event-schema: {$ref: 'events.schema.json'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/runs/{run_id}/output:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - name: run_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    get:
+      operationId: getRunOutput
+      parameters:
+        - name: offset
+          in: query
+          schema: {type: string, pattern: '^(0|[1-9][0-9]*)$', default: '0'}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      description: |
+        Read-only pollable captured stdout/stderr chunks. offset is the next
+        chunk sequence, not a byte offset. Chunks are at most 4096 characters;
+        next_offset resumes without splitting UTF-8. eof only after run exit and
+        buffers drained. Retained-output gap -> 410 output_expired, disabled
+        capture -> 409 output_disabled; offsets ahead -> 400. No provider
+        transcript lookup or arbitrary path download. Output is untrusted text.
+      responses:
+        '200':
+          description: Bounded captured chunks; poll while eof=false.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunOutput'}
+        default: {$ref: '#/components/responses/Error'}
+  /mcp-servers:
+    get:
+      operationId: listMcpServers
+      security: [{LocalSession: []}]
+      summary: The MCP servers that agents can get
+      description: |
+        One list for all agents and CLIs, kept in the MAS database. No answer ever
+        holds a secret value. The CLIs' own lists of servers are not part of it.
+      responses:
+        '200':
+          description: Every server, by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/McpServer'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createMcpServer
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Add a server; nothing is started
+      description: |
+        Secret values go to Windows Credential Manager; without that store nothing
+        is saved (503 key_store_unavailable). The program of a local server is looked
+        up now and shown with its full path; exactly this file is started later. 422
+        program_not_found, 409 name_taken. Nobody starts the server before its
+        definition is approved.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveMcpServerRequest'}
+      responses:
+        '201':
+          description: Saved, not approved.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/McpServer'}
+        default: {$ref: '#/components/responses/Error'}
+  /mcp-servers/import:
+    get:
+      operationId: listMcpImports
+      security: [{LocalSession: []}]
+      summary: Servers in the Owner's Claude and Codex settings
+      description: |
+        Reads Claude's settings, the .mcp.json of each registered project and Codex's
+        config.toml. Nothing in them is changed, started or kept. Values that look like
+        a secret are left out of the answer.
+      responses:
+        '200':
+          description: The files that exist, with the servers in them.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/McpImportSource'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: importMcpServers
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Copy chosen servers into the list of MAS
+      description: |
+        Reads the files again; 409 import_changed when a chosen server is no longer the
+        one that was shown. All of them are copied or none. Secret values go to Windows
+        Credential Manager. The copies need approval like every new server.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [import_id]
+                    properties:
+                      import_id: {$ref: '#/components/schemas/Id'}
+                      secret:
+                        type: array
+                        maxItems: 50
+                        items: {type: string, maxLength: 128}
+                        description: Names of further values to treat as secret. Those MAS marked stay secret.
+      responses:
+        '201':
+          description: The new servers, not approved.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/McpServer'}}
+        default: {$ref: '#/components/responses/Error'}
+  /mcp-servers/{server_id}:
+    parameters: [{$ref: '#/components/parameters/McpServerId'}]
+    put:
+      operationId: updateMcpServer
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Replace the definition of a server
+      description: |
+        A secret without value keeps the stored one, except when the address changes:
+        MAS sends a stored secret only to the address it was entered for (422
+        secret_required). The approval stays only if the same program is started in the
+        same way, or the same address is called. A new name or secret value keeps it.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveMcpServerRequest'}
+      responses:
+        '200':
+          description: The changed server. Running work keeps what it started with.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/McpServer'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteMcpServer
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Delete a server, its secrets and its use by agents
+      description: McpServer.agents lists the agents that lose it with their next run.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '200':
+          description: The secrets are gone from Windows Credential Manager too.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [server_id, deleted]
+                properties:
+                  server_id: {$ref: '#/components/schemas/Id'}
+                  deleted: {const: true}
+        default: {$ref: '#/components/responses/Error'}
+  /mcp-servers/{server_id}/approve:
+    parameters: [{$ref: '#/components/parameters/McpServerId'}]
+    post:
+      operationId: approveMcpServer
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Allow MAS and agents to start or call this server
+      description: |
+        The Owner approves what was shown: digest is the one of the shown definition,
+        and 409 definition_changed says that the stored one is different by now.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [digest]
+              properties:
+                digest: {$ref: '#/components/schemas/McpDigest'}
+      responses:
+        '200':
+          description: Approved until the definition changes. Nothing was started.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/McpServer'}
+        default: {$ref: '#/components/responses/Error'}
+  /mcp-servers/{server_id}/test:
+    parameters: [{$ref: '#/components/parameters/McpServerId'}]
+    post:
+      operationId: testMcpServer
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Start or call the server, list its tools and stop it again
+      description: |
+        Calls no tool. 409 approval_needed before the definition is approved. A server
+        that does not work is a result, not an error: last_test says why.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '200':
+          description: The server with its new last_test and, after a success, its tools.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/McpServer'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/agents/{agent_id}/mcp-servers:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/AgentId'}
+    get:
+      operationId: getAgentMcpServers
+      security: [{LocalSession: []}]
+      summary: The servers and tools this agent may use
+      responses:
+        '200':
+          description: Empty unless the Owner chose some.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentMcpServers'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: setAgentMcpServers
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Choose the servers and tools of this agent
+      description: |
+        Kept in the MAS database, never in the project's JSON. The next run starts with
+        exactly these servers; a tool that is not chosen is refused, not asked about.
+        409 approval_needed for a server that is not approved, 422 unsupported_server
+        for one that the agent's CLI cannot start.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [server_id, tools]
+                    properties:
+                      server_id: {$ref: '#/components/schemas/Id'}
+                      tools: {$ref: '#/components/schemas/McpToolChoice'}
+      responses:
+        '200':
+          description: The new choice.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentMcpServers'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    LocalSession:
+      type: apiKey
+      in: cookie
+      name: mas_session
+      description: Opened by GET /session with the start secret or a one-time start token; no login/account service.
+    CsrfToken:
+      type: apiKey
+      in: header
+      name: X-MAS-CSRF
+      description: Bound to local session; delivered by GET /session, never URL query.
+    AgentBearer:
+      type: http
+      scheme: bearer
+      description: Scoped supervisor-issued credential; never authorizes Owner routes.
+    InstanceToken:
+      type: apiKey
+      in: header
+      name: X-MAS-Instance-Probe
+      description: >-
+        Token from instance.json in the running engine's state directory. Only the
+        /service routes accept it, and an engine started by MAS Desktop accepts it nowhere.
+  parameters:
+    ProjectId:
+      name: project_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    FolderId:
+      name: folder_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    AgentId:
+      name: agent_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    CallId:
+      name: call_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    LogId:
+      name: log_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    ThreadId:
+      name: thread_id
+      in: path
+      required: true
+      schema: {type: string, pattern: '^(AGENT|ASK)-[0-9]{3,}$'}
+    ConnectionId:
+      name: connection_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    ChatId:
+      name: chat_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    MessageId:
+      name: message_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    McpServerId:
+      name: server_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    Cursor:
+      name: cursor
+      in: query
+      schema: {type: string, minLength: 1, maxLength: 2048}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: {type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$'}
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      schema: {type: string, pattern: '^"[A-Za-z0-9_-]{1,128}"$'}
+  headers:
+    ETag:
+      description: Strong quoted revision; matches the resource revision in the body.
+      schema: {type: string, pattern: '^"[A-Za-z0-9_-]{1,128}"$'}
+  responses:
+    Error:
+      description: Structured error; status/code meanings in the API description.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Project:
+      description: Desired configuration, apply state and event cursor; create also sets Location.
+      headers:
+        ETag: {$ref: '#/components/headers/ETag'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ProjectRecord'}
+    Delivery:
+      description: Durable receipt. call_id route parameter equals delivery_id; status_url polls it.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Delivery'}
+    AgentControl:
+      description: Persisted control intent and observed state; not a promise of process termination.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/AgentStatus'}
+  schemas:
+    Id: {$ref: 'project.schema.json#/$defs/Id'}
+    ProjectConfig: {$ref: 'project.schema.json'}
+    SuggestRosterRequest:
+      type: object
+      additionalProperties: false
+      required: [root, task, consent]
+      properties:
+        root: {$ref: './project.schema.json#/$defs/LocalRoot'}
+        task: {type: string, minLength: 1, maxLength: 4000}
+        consent: {type: boolean}
+        harness: {type: string, enum: [claude], default: claude}
+        model: {type: string}
+    RosterSuggestion:
+      type: object
+      additionalProperties: false
+      required: [provider, model, sent_paths, preset, rationale, warnings]
+      properties:
+        provider: {type: string}
+        model: {type: string}
+        sent_paths:
+          type: array
+          maxItems: 200
+          description: Relative paths included in the prompt or local simulation. No file contents.
+          items: {type: string}
+        preset: {$ref: '#/components/schemas/FolderPreset'}
+        rationale: {type: string}
+        warnings: {type: array, items: {type: string}}
+    FolderPreset:
+      type: object
+      additionalProperties: false
+      required: [id, label, description, config, warnings]
+      properties:
+        id: {type: string, enum: [solo, duo, fullstack, ai]}
+        label: {type: string}
+        description: {type: string}
+        config: {$ref: '#/components/schemas/ProjectConfig'}
+        warnings: {type: array, items: {type: string}}
+    FolderInspection:
+      type: object
+      additionalProperties: false
+      required: [root, suggested_id, suggested_name, top_level_entries, warnings, has_handoff, presets]
+      properties:
+        root: {$ref: 'project.schema.json#/$defs/LocalRoot'}
+        suggested_id: {$ref: '#/components/schemas/Id'}
+        suggested_name: {type: string, minLength: 1, maxLength: 120}
+        top_level_entries: {type: array, items: {type: string}}
+        warnings: {type: array, items: {type: string}}
+        has_handoff: {type: boolean}
+        existing_roster:
+          type: object
+          description: Partial draft for Owner review. Members retain the original Markdown column names and text values.
+          additionalProperties: false
+          required: [invocation_mode, members]
+          properties:
+            invocation_mode: {type: [string, 'null'], enum: [independent, orchestrated, mixed, null]}
+            members: {type: array, items: {type: object, additionalProperties: {type: string}}}
+        presets:
+          type: array
+          items: {$ref: '#/components/schemas/FolderPreset'}
+    ProjectEvent: {$ref: 'events.schema.json'}
+    Timestamp: {$ref: 'events.schema.json#/$defs/Timestamp'}
+    Revision: {$ref: 'events.schema.json#/$defs/Revision'}
+    EventCursor: {$ref: 'events.schema.json#/$defs/Cursor'}
+    ThreadRef: {$ref: 'events.schema.json#/$defs/ThreadRef'}
+    AgentStatus: {$ref: 'events.schema.json#/$defs/AgentStatus'}
+    Delivery: {$ref: 'events.schema.json#/$defs/Delivery'}
+    ConnectionRef: {$ref: 'events.schema.json#/$defs/ConnectionRef'}
+    Provider:
+      type: string
+      description: openai_compatible is any address with OpenAI's chat completions, such as Ollama, LM Studio or OpenRouter.
+      enum: [anthropic, openai, google, openai_compatible]
+    BaseUrl:
+      type: string
+      minLength: 8
+      maxLength: 500
+      pattern: '^https?://[^\s?#@]+$'
+      description: |
+        Address up to and without /chat/completions, for example
+        http://127.0.0.1:11434/v1. Plain http is accepted only for this computer
+        and for addresses in a private network.
+    ApiKey:
+      type: string
+      minLength: 1
+      maxLength: 1000
+      pattern: '^[!-~]+$'
+      description: Sent once, then only in Windows Credential Manager.
+    Connection:
+      type: object
+      additionalProperties: false
+      required: [connection_id, kind, name, harness, provider, base_url, key_hint, chat, agent_harnesses, agents, chat_count]
+      properties:
+        connection_id: {$ref: '#/components/schemas/Id'}
+        kind: {type: string, enum: [sign_in, api_key]}
+        name: {type: string, minLength: 1, maxLength: 80}
+        harness: {type: [string, 'null'], enum: [claude, codex, agy, opencode, null], description: The CLI of a sign-in.}
+        provider: {anyOf: [{$ref: '#/components/schemas/Provider'}, {type: 'null'}], description: Null for a sign-in.}
+        base_url: {anyOf: [{$ref: '#/components/schemas/BaseUrl'}, {type: 'null'}], description: Only for openai_compatible.}
+        key_hint: {type: [string, 'null'], maxLength: 4, description: 'Last characters of the key. Empty for a key too short to show any, null when there is none.'}
+        chat: {type: boolean, description: Can answer in the Workspace chat.}
+        agent_harnesses:
+          type: array
+          description: Agent types that can use it. Only tested combinations are listed.
+          items: {type: string, enum: [claude, codex, agy, opencode]}
+        agents:
+          type: array
+          description: Agents that use it now.
+          items:
+            type: object
+            additionalProperties: false
+            required: [project_id, project_name, agent_id, agent_name]
+            properties:
+              project_id: {$ref: '#/components/schemas/Id'}
+              project_name: {type: string}
+              agent_id: {$ref: '#/components/schemas/Id'}
+              agent_name: {type: string}
+        chat_count: {type: integer, minimum: 0, description: Chats whose next question would use it.}
+    CreateConnectionRequest:
+      type: object
+      additionalProperties: false
+      required: [name, provider]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80}
+        provider: {$ref: '#/components/schemas/Provider'}
+        base_url: {$ref: '#/components/schemas/BaseUrl'}
+        key: {$ref: '#/components/schemas/ApiKey'}
+      description: base_url is required for openai_compatible and refused for the others. Only openai_compatible may come without a key.
+    UpdateConnectionRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80}
+        base_url: {$ref: '#/components/schemas/BaseUrl'}
+        key: {$ref: '#/components/schemas/ApiKey'}
+    ConnectionStatus:
+      type: object
+      additionalProperties: false
+      required: [connection_id, state, version, account, detail, checked_at]
+      properties:
+        connection_id: {$ref: '#/components/schemas/Id'}
+        state:
+          type: string
+          enum: [ready, sign_in_needed, not_installed, unsupported, key_missing, unclear]
+          description: |
+            unsupported means the CLI lacks an option MAS needs to keep other
+            programs and logins out of a run. unclear means the CLI's answer does
+            not say which login it would use; such a connection is not used.
+        version: {type: [string, 'null'], maxLength: 100, description: Version of the CLI.}
+        account: {type: [string, 'null'], maxLength: 200, description: 'Kind of account, such as "Claude Max". Never an e-mail address.'}
+        detail: {type: string, maxLength: 2000}
+        checked_at: {$ref: '#/components/schemas/Timestamp'}
+    ConnectionTest:
+      type: object
+      additionalProperties: false
+      required: [ok, free, key_checked, model_count, detail, checked_at]
+      properties:
+        ok: {type: boolean}
+        free: {type: boolean, description: Whether this test cost nothing.}
+        key_checked: {type: [boolean, 'null'], description: 'False when the address answers without a key too; null when the test failed or there is no key.'}
+        model_count: {type: [integer, 'null'], minimum: 0}
+        detail: {type: string, maxLength: 2000}
+        checked_at: {$ref: '#/components/schemas/Timestamp'}
+    ModelOption:
+      type: object
+      additionalProperties: false
+      required: [model, label, efforts]
+      properties:
+        model: {type: string, minLength: 1, maxLength: 200}
+        label: {type: string, maxLength: 200}
+        efforts: {type: array, items: {type: string, maxLength: 40}, description: Empty when the effort cannot be chosen or is not known.}
+    AgentConnection:
+      type: object
+      additionalProperties: false
+      required: [connection_id, name, kind, problem]
+      properties:
+        connection_id: {$ref: '#/components/schemas/Id'}
+        name: {type: string, minLength: 1, maxLength: 80}
+        kind: {type: string, enum: [sign_in, api_key]}
+        problem: {type: [string, 'null'], maxLength: 2000, description: 'Why the agent cannot start with it, for example after its type was changed. Nothing else is used instead.'}
+    ChatModel: {type: string, minLength: 1, maxLength: 200, pattern: '^[^\s-][^\s]*$'}
+    ChatEffort: {type: string, minLength: 1, maxLength: 40, pattern: '^[A-Za-z0-9_]+$'}
+    Chat:
+      type: object
+      additionalProperties: false
+      required: [chat_id, project_id, folder_id, title, connection, model, effort, read_files, state, message_count, created_at, updated_at]
+      properties:
+        chat_id: {$ref: '#/components/schemas/Id'}
+        project_id: {$ref: '#/components/schemas/Id'}
+        folder_id: {$ref: '#/components/schemas/Id'}
+        title: {type: string, minLength: 1, maxLength: 200, description: The start of the first question until the Owner renames it.}
+        connection: {anyOf: [{$ref: '#/components/schemas/ConnectionRef'}, {type: 'null'}], description: 'What answers the next question; null after that connection was deleted.'}
+        model: {$ref: '#/components/schemas/ChatModel'}
+        effort: {anyOf: [{$ref: '#/components/schemas/ChatEffort'}, {type: 'null'}]}
+        read_files:
+          type: boolean
+          description: |
+            The model may list, find and read files of this folder on its own; the
+            answer shows each step. Always true for a CLI, which reads by itself.
+            When false, an API key's model sees only what the Owner sends.
+        state: {type: string, enum: [idle, answering]}
+        message_count: {type: integer, minimum: 0}
+        created_at: {$ref: '#/components/schemas/Timestamp'}
+        updated_at: {$ref: '#/components/schemas/Timestamp'}
+    CreateChatRequest:
+      type: object
+      additionalProperties: false
+      required: [connection_id, model]
+      properties:
+        connection_id: {$ref: '#/components/schemas/Id'}
+        model: {$ref: '#/components/schemas/ChatModel'}
+        effort: {anyOf: [{$ref: '#/components/schemas/ChatEffort'}, {type: 'null'}]}
+        read_files: {type: boolean, default: true}
+    UpdateChatRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: {type: string, minLength: 1, maxLength: 200}
+        connection_id: {$ref: '#/components/schemas/Id'}
+        model: {$ref: '#/components/schemas/ChatModel'}
+        effort: {anyOf: [{$ref: '#/components/schemas/ChatEffort'}, {type: 'null'}]}
+        read_files: {type: boolean}
+        confirmed: {type: boolean, description: The Owner agreed that the other connection gets the earlier conversation.}
+    ChatAttachment:
+      type: object
+      additionalProperties: false
+      required: [path, first_line, last_line, start, end]
+      description: Marks the part of a question that the page took from a file, so it can be folded away. The text itself is in the question.
+      properties:
+        path: {$ref: '#/components/schemas/ReviewPath'}
+        first_line: {type: [integer, 'null'], minimum: 1, description: Null for a whole file.}
+        last_line: {type: [integer, 'null'], minimum: 1}
+        start: {type: integer, minimum: 0, description: 'Offsets in the text, counted in UTF-16 units as JavaScript does.'}
+        end: {type: integer, minimum: 0}
+    SendChatMessageRequest:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: {type: string, minLength: 1, maxLength: 1000000}
+        attachments: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/ChatAttachment'}}
+    ChatStep:
+      type: object
+      additionalProperties: false
+      required: [kind, label, state]
+      properties:
+        kind: {type: string, enum: [list, find, read, search, command, other]}
+        label: {type: string, maxLength: 500, description: 'What it was about, for example "src/main.c, lines 1-200".'}
+        state: {type: string, enum: [running, done, refused], description: refused covers everything a chat may not do.}
+    ChatMessage:
+      type: object
+      additionalProperties: false
+      required: [message_id, role, state, version, text, attachments, steps, connection, login, model, effort, usage, reason, created_at, finished_at]
+      properties:
+        message_id: {$ref: '#/components/schemas/Id'}
+        role: {type: string, enum: [question, answer]}
+        state:
+          type: string
+          enum: [running, done, stopped, failed]
+          description: failed with reason.code interrupted means MAS ended while the answer was written.
+        version: {type: integer, minimum: 0, description: Grows with every change.}
+        text: {type: string, description: 'Markdown for an answer; for a question exactly what was sent.'}
+        attachments: {type: array, items: {$ref: '#/components/schemas/ChatAttachment'}}
+        steps: {type: array, items: {$ref: '#/components/schemas/ChatStep'}}
+        connection: {anyOf: [{$ref: '#/components/schemas/ConnectionRef'}, {type: 'null'}], description: The connection this answer used; null for a question.}
+        login: {type: [string, 'null'], maxLength: 200, description: 'What the check just before sending found, for example "Claude Max" or "API key ...1234".'}
+        model: {type: [string, 'null'], maxLength: 200, description: The model that answered as the provider named it; until then the chosen one.}
+        effort: {type: [string, 'null'], maxLength: 40}
+        usage:
+          anyOf:
+            - type: 'null'
+            - type: object
+              additionalProperties: false
+              required: [input_tokens, output_tokens]
+              properties:
+                input_tokens: {type: [integer, 'null'], minimum: 0, description: 'Of all requests of this answer, including text the provider had cached.'}
+                output_tokens: {type: [integer, 'null'], minimum: 0}
+        reason:
+          anyOf:
+            - type: 'null'
+            - type: object
+              additionalProperties: false
+              required: [code, message]
+              properties:
+                code: {type: string, pattern: '^[a-z][a-z0-9_]+$'}
+                message: {type: string, maxLength: 2000}
+          description: Why an answer failed or is not complete.
+        created_at: {$ref: '#/components/schemas/Timestamp'}
+        finished_at: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}]}
+    ChatDocument:
+      type: object
+      additionalProperties: false
+      required: [chat, messages, instructions]
+      properties:
+        chat: {$ref: '#/components/schemas/Chat'}
+        messages: {type: array, items: {$ref: '#/components/schemas/ChatMessage'}}
+        instructions: {type: string, description: The text MAS itself adds to the conversation. The page shows it with the preview of what will be sent.}
+    ResumeQueueRequest:
+      type: object
+      additionalProperties: false
+      required: [confirm_stopped]
+      properties:
+        confirm_stopped: {const: true}
+    ResumeWindowReceipt:
+      type: object
+      additionalProperties: false
+      required: [opened, command, working_folder]
+      properties:
+        opened: {const: true}
+        command:
+          type: string
+          description: PowerShell script or shell-quoted POSIX harness command. Credentials are inherited privately.
+        working_folder: {type: string}
+        terminal_kind: {type: string, enum: [window, tmux_session]}
+        gui_attached:
+          type: boolean
+          description: A local GUI viewer was launched for tmux. Launch does not confirm attachment. Use attach_command if needed.
+        attach_command:
+          type: [string, 'null']
+          description: Run locally to attach to an existing tmux session. Null for a Windows window. Older receipts may omit both terminal fields.
+    NullableCursor: {type: [string, 'null'], maxLength: 2048}
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message, details, request_id, retryable]
+      properties:
+        code: {type: string, pattern: '^[a-z][a-z0-9_]+$'}
+        message: {type: string, maxLength: 2000}
+        details:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [location, code, message]
+            properties:
+              location: {type: string, maxLength: 500}
+              code: {type: string, maxLength: 100}
+              message: {type: string, maxLength: 2000}
+        request_id: {$ref: '#/components/schemas/Id'}
+        retryable: {type: boolean, description: 'True only when retry is safe with the same idempotency key. uncertain is false.'}
+    Capabilities:
+      type: object
+      additionalProperties: false
+      required: [adapters, permission_profiles, global_max_parallel, observed_at, host_platform, default_shell]
+      properties:
+        host_platform: {type: string, enum: [windows, macos, linux]}
+        default_shell: {type: string, enum: [powershell, posix]}
+        adapters:
+          type: array
+          items: {$ref: '#/components/schemas/AdapterCapability'}
+        permission_profiles:
+          type: array
+          items: {$ref: '#/components/schemas/PermissionProfile'}
+          description: |
+            Approved local profiles keyed by (harness, id), including
+            id=default for each available harness. Planned/unavailable
+            harnesses may have no profiles. The wizard must not invent
+            one or treat an absent profile as launch authorization.
+        global_max_parallel: {type: integer, minimum: 1, default: 2}
+        observed_at: {$ref: '#/components/schemas/Timestamp'}
+    PermissionProfile:
+      type: object
+      additionalProperties: false
+      required: [id, harness, label, description]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        harness: {type: string, enum: [claude, codex, agy, opencode, gemini, relay]}
+        label: {type: string, minLength: 1, maxLength: 120}
+        description: {type: string, minLength: 1, maxLength: 2000}
+      description: |
+        Select using (harness, id). default is required for available harnesses;
+        its description explains actual sandbox/approval behavior. Labels never
+        imply permission bypass or a portable security guarantee.
+    AdapterCapability:
+      type: object
+      additionalProperties: false
+      required: [harness, availability, version, reason, modes, resume, live_delivery, attach, stop, guard_coverage]
+      properties:
+        harness: {type: string, enum: [claude, codex, agy, opencode, gemini, relay]}
+        availability: {type: string, enum: [available, unavailable, planned, manual]}
+        version: {type: [string, 'null'], maxLength: 100}
+        reason: {type: [string, 'null'], maxLength: 2000}
+        modes: {type: array, uniqueItems: true, items: {type: string, enum: [managed, manual]}}
+        resume: {type: boolean}
+        live_delivery: {type: boolean}
+        attach: {type: boolean, description: 'Interactive Owner resume-window is available on this host. A real adapter and existing session are still required.'}
+        stop: {type: boolean}
+        closed_run:
+          type: object
+          additionalProperties: false
+          required: [state, detail, checked_at]
+          description: |
+            Result of MAS's own test of this CLI version: started in a folder that
+            tries to interfere, does it keep out other MCP servers, hooks, addresses
+            and logins? Uses a stand-in on this computer instead of a model, so it
+            is free. Runs once for every new version. Agents and chats do not start
+            unless it passed. Absent for agent types without a process.
+          properties:
+            state: {type: string, enum: [passed, failed, checking, not_checked]}
+            detail: {type: string, maxLength: 2000}
+            checked_at: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}]}
+        guard_coverage:
+          type: object
+          additionalProperties: false
+          required: [tool_paths, shell_commands, sandbox, limitations]
+          properties:
+            tool_paths: {type: string, enum: [verified, partial, unsupported, unknown]}
+            shell_commands: {type: string, enum: [verified, partial, unsupported, unknown]}
+            sandbox: {type: string, enum: [verified, partial, unsupported, unknown]}
+            limitations: {type: array, items: {type: string, maxLength: 2000}}
+    ProjectSummary:
+      type: object
+      additionalProperties: false
+      required: [project_id, name, root, revision, scaffold_state, agent_count, active_run_count]
+      properties:
+        project_id: {$ref: '#/components/schemas/Id'}
+        name: {type: string}
+        root: {type: string}
+        revision: {$ref: '#/components/schemas/Revision'}
+        scaffold_state: {type: string, enum: [draft, applied, conflict, apply_failed]}
+        agent_count: {type: integer, minimum: 0}
+        active_run_count: {type: integer, minimum: 0}
+    ProjectRecord:
+      type: object
+      additionalProperties: false
+      required: [config, revision, applied_revision, scaffold_state, event_cursor]
+      properties:
+        config: {$ref: 'project.schema.json'}
+        revision: {$ref: '#/components/schemas/Revision'}
+        applied_revision: {anyOf: [{$ref: '#/components/schemas/Revision'}, {type: 'null'}]}
+        scaffold_state: {type: string, enum: [draft, applied, conflict, apply_failed]}
+        event_cursor: {$ref: '#/components/schemas/EventCursor'}
+    Preview:
+      type: object
+      additionalProperties: false
+      required: [preview_id, project_id, revision, expires_at, can_apply, changes, warnings]
+      properties:
+        preview_id: {$ref: '#/components/schemas/Id'}
+        project_id: {$ref: '#/components/schemas/Id'}
+        revision: {$ref: '#/components/schemas/Revision'}
+        expires_at: {$ref: '#/components/schemas/Timestamp'}
+        can_apply: {type: boolean}
+        warnings: {type: array, items: {type: string, maxLength: 2000}}
+        changes:
+          type: array
+          maxItems: 2048
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, action, before_sha256, after_sha256, diff, conflict_reason]
+            properties:
+              path: {$ref: 'project.schema.json#/$defs/PathRef'}
+              action: {type: string, enum: [create, update, unchanged, conflict]}
+              before_sha256: {type: [string, 'null'], pattern: '^[a-f0-9]{64}$'}
+              after_sha256: {type: [string, 'null'], pattern: '^[a-f0-9]{64}$'}
+              diff: {type: string, maxLength: 262144, description: 'Exact UTF-8 text diff; never silently truncated. No deletes in slice 1.'}
+              conflict_reason: {type: [string, 'null'], maxLength: 2000}
+    AgentView:
+      type: object
+      additionalProperties: false
+      required: [config, status, capabilities, connection]
+      properties:
+        config: {$ref: 'project.schema.json#/$defs/Agent'}
+        status: {$ref: '#/components/schemas/AgentStatus'}
+        capabilities: {$ref: '#/components/schemas/AdapterCapability'}
+        connection: {anyOf: [{$ref: '#/components/schemas/AgentConnection'}, {type: 'null'}], description: Null for manual entries.}
+    CallRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        thread_ref: {$ref: '#/components/schemas/ThreadRef'}
+        brief: {$ref: 'project.schema.json#/$defs/PathRef'}
+        note: {type: string, maxLength: 4000, default: ''}
+        mode: {type: string, enum: [managed, manual], description: 'Optional; must match target configuration/capability.'}
+      oneOf:
+        - required: [thread_ref]
+          not: {required: [brief]}
+        - required: [brief]
+          not: {required: [thread_ref]}
+    MessageRequest:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: {type: string, minLength: 1, maxLength: 65536}
+        thread_ref: {$ref: '#/components/schemas/ThreadRef'}
+        log_id: {$ref: '#/components/schemas/Id'}
+      oneOf:
+        - required: [thread_ref]
+          not: {required: [log_id]}
+        - required: [log_id]
+          not: {required: [thread_ref]}
+    Freshness:
+      type: object
+      additionalProperties: false
+      required: [state, observed_at, reason]
+      properties:
+        state: {type: string, enum: [current, stale, unavailable, parse_error]}
+        observed_at: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}]}
+        reason: {type: [string, 'null'], maxLength: 2000}
+    LogView:
+      type: object
+      additionalProperties: false
+      required: [project_id, log_id, folder_id, members, freshness]
+      properties:
+        project_id: {$ref: '#/components/schemas/Id'}
+        log_id: {$ref: '#/components/schemas/Id'}
+        folder_id: {$ref: '#/components/schemas/Id'}
+        members: {type: array, items: {$ref: '#/components/schemas/Id'}}
+        freshness: {$ref: '#/components/schemas/Freshness'}
+    ThreadSummary:
+      type: object
+      additionalProperties: false
+      required: [thread_ref, title, type, status, from_name, to_name, owes_reply, updated_at, revision, parse_errors]
+      properties:
+        thread_ref: {$ref: '#/components/schemas/ThreadRef'}
+        title: {type: [string, 'null']}
+        type: {enum: [STATUS, QUESTION, REQUEST, ANSWER, DECISION, BLOCKER, ACK, null]}
+        status: {anyOf: [{$ref: 'events.schema.json#/$defs/ThreadStatus'}, {type: 'null'}]}
+        from_name: {type: [string, 'null'], description: 'Original log author label, never rewritten as an agent ID.'}
+        to_name: {type: [string, 'null']}
+        owes_reply: {type: [string, 'null']}
+        updated_at: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}], description: 'Normalize log-local stamps with project timezone; ambiguity produces null and parse_errors.'}
+        revision: {$ref: '#/components/schemas/Revision'}
+        parse_errors: {type: array, items: {type: string}}
+    HistoryRow:
+      type: object
+      additionalProperties: false
+      required: [time_text, speaker, threads, summary]
+      properties:
+        time_text: {type: string}
+        speaker: {type: string}
+        threads: {type: array, items: {type: string}}
+        summary: {type: string}
+    LogIndex:
+      type: object
+      additionalProperties: false
+      required: [log, revision, section, items, next_cursor, event_cursor]
+      properties:
+        log: {$ref: '#/components/schemas/LogView'}
+        revision: {$ref: '#/components/schemas/Revision'}
+        section: {enum: [awaiting_owner, open, history, all]}
+        items: {type: array}
+        next_cursor: {$ref: '#/components/schemas/NullableCursor'}
+        event_cursor: {$ref: '#/components/schemas/EventCursor'}
+      oneOf:
+        - properties:
+            section: {const: history}
+            items: {items: {$ref: '#/components/schemas/HistoryRow'}}
+        - properties:
+            section: {enum: [awaiting_owner, open, all]}
+            items: {items: {$ref: '#/components/schemas/ThreadSummary'}}
+    ThreadDocument:
+      type: object
+      additionalProperties: false
+      required: [metadata, markdown, freshness, event_cursor]
+      properties:
+        metadata: {$ref: '#/components/schemas/ThreadSummary'}
+        markdown: {type: string, maxLength: 2097152, description: 'Oversized thread -> explicit 413, never silently truncate the record.'}
+        freshness: {$ref: '#/components/schemas/Freshness'}
+        event_cursor: {$ref: '#/components/schemas/EventCursor'}
+    ReviewPath:
+      type: string
+      minLength: 1
+      maxLength: 4096
+      description: Canonical slash-separated relative file path without traversal, links or Git metadata.
+    DiffTarget:
+      type: string
+      enum: [unstaged, staged, head, commit]
+    HeadSha:
+      type: [string, 'null']
+      description: Full HEAD object ID, null before the first commit.
+      pattern: '^([a-f0-9]{40}|[a-f0-9]{64})$'
+    ReviewSnapshot:
+      type: object
+      additionalProperties: false
+      required: [folder_id, head_sha, files, digest]
+      description: |
+        Binds current HEAD, index entries and worktree bytes/modes for the
+        listed paths, including both sides of a rename. Excludes .handoff
+        and registered log directories. A commit diff shows history but the
+        snapshot still guards current state. Null digest for an empty or
+        incomplete review prevents approval. Echo unchanged on reply.
+      properties:
+        folder_id: {$ref: '#/components/schemas/Id'}
+        head_sha: {$ref: '#/components/schemas/HeadSha'}
+        files: {type: array, uniqueItems: true, maxItems: 512, items: {$ref: '#/components/schemas/ReviewPath'}}
+        digest: {type: [string, 'null'], pattern: '^[a-f0-9]{64}$'}
+    VcsFile:
+      type: object
+      additionalProperties: false
+      required: [path, old_path, status, staged, unstaged, is_binary, is_lfs, truncated, owner_agent_ids, patch]
+      properties:
+        path: {$ref: '#/components/schemas/ReviewPath'}
+        old_path: {anyOf: [{$ref: '#/components/schemas/ReviewPath'}, {type: 'null'}]}
+        status: {type: string, enum: [added, modified, deleted, renamed, conflicted, untracked, type_changed]}
+        staged: {type: boolean}
+        unstaged: {type: boolean}
+        is_binary: {type: boolean}
+        is_lfs: {type: boolean}
+        truncated: {type: boolean}
+        owner_agent_ids:
+          type: array
+          items: {$ref: '#/components/schemas/Id'}
+          description: Declared assignment for path, independent of authorship.
+        patch: {type: [string, 'null'], description: 'Unified text for diffs, null on status or binary files.'}
+    VcsStatus:
+      type: object
+      additionalProperties: false
+      required: [folder_id, head_sha, branch, files, truncated]
+      properties:
+        folder_id: {$ref: '#/components/schemas/Id'}
+        head_sha: {$ref: '#/components/schemas/HeadSha'}
+        branch: {type: [string, 'null'], description: 'Local branch name, or null for detached HEAD or a non-Git folder.'}
+        files: {type: array, items: {$ref: '#/components/schemas/VcsFile'}}
+        truncated: {type: boolean}
+    VcsDiff:
+      type: object
+      additionalProperties: false
+      required: [folder_id, head_sha, target, files, truncated, review_snapshot]
+      properties:
+        folder_id: {$ref: '#/components/schemas/Id'}
+        head_sha: {$ref: '#/components/schemas/HeadSha'}
+        target: {$ref: '#/components/schemas/DiffTarget'}
+        files: {type: array, items: {$ref: '#/components/schemas/VcsFile'}}
+        truncated: {type: boolean}
+        review_snapshot: {$ref: '#/components/schemas/ReviewSnapshot'}
+    VcsCommits:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [sha, author, timestamp, subject]
+            properties:
+              sha: {type: string}
+              author: {type: string}
+              timestamp: {type: string, format: date-time}
+              subject: {type: string}
+    ServiceStatus:
+      type: object
+      additionalProperties: false
+      required: [state, started_by, runs, answers, queued_count, terminals]
+      properties:
+        state: {type: string, enum: [running, stopping]}
+        started_by: {type: string, enum: [desktop, command]}
+        runs:
+          type: array
+          description: Work that is being dispatched or executed now.
+          items:
+            type: object
+            additionalProperties: false
+            required: [project_id, project_name, agent_id, agent_name, delivery_id, started_at]
+            properties:
+              project_id: {$ref: '#/components/schemas/Id'}
+              project_name: {type: string}
+              agent_id: {$ref: '#/components/schemas/Id'}
+              agent_name: {type: string}
+              delivery_id: {$ref: '#/components/schemas/Id'}
+              started_at: {$ref: '#/components/schemas/Timestamp'}
+        answers:
+          type: array
+          description: Chat answers that are being written. runs in POST /service/stop decides about them too.
+          items:
+            type: object
+            additionalProperties: false
+            required: [project_id, project_name, folder_id, chat_id, chat_title, started_at]
+            properties:
+              project_id: {$ref: '#/components/schemas/Id'}
+              project_name: {type: string}
+              folder_id: {$ref: '#/components/schemas/Id'}
+              chat_id: {$ref: '#/components/schemas/Id'}
+              chat_title: {type: string}
+              started_at: {$ref: '#/components/schemas/Timestamp'}
+        queued_count: {type: integer, minimum: 0, description: Waits for the next start if the engine stops.}
+        terminals:
+          type: array
+          description: Terminals the Owner opened from MAS; they stay open.
+          items:
+            type: object
+            additionalProperties: false
+            required: [project_id, project_name, agent_id, agent_name]
+            properties:
+              project_id: {$ref: '#/components/schemas/Id'}
+              project_name: {type: string}
+              agent_id: {$ref: '#/components/schemas/Id'}
+              agent_name: {type: string}
+    OpenedFolder:
+      type: object
+      additionalProperties: false
+      required: [project_id, folder_id, created]
+      properties:
+        project_id: {$ref: '#/components/schemas/Id'}
+        folder_id: {$ref: '#/components/schemas/Id'}
+        created: {type: boolean, description: False when a project already registers this folder.}
+    TextEncoding:
+      type: string
+      description: BOM-less names; the BOM is a separate fact.
+      enum: [utf-8, utf-16-le, utf-16-be, windows-1250, windows-1251, windows-1252, windows-1253,
+             windows-1254, windows-1255, windows-1256, windows-1257, windows-1258, windows-874,
+             shift_jis, euc-jp, gb18030, big5, euc-kr]
+    LineEndings:
+      type: string
+      enum: [none, lf, crlf, cr, mixed]
+    ReadOnlyReason:
+      type: string
+      description: |
+        Why the Workspace cannot save this file. protected covers .git, log folders,
+        .agents/mas, agent prompt files and the project's protected paths;
+        encoding_lossy means that writing the text back would change bytes the Owner
+        did not edit; hard_linked means the file has other names that would keep the
+        old content.
+      enum: [binary, too_large, lfs_pointer, encoding_uncertain, encoding_lossy, protected,
+             read_only_file, hard_linked, unsupported_platform]
+    FileWriter:
+      type: object
+      additionalProperties: false
+      required: [project_id, agent_id, agent_name, state]
+      description: An agent that could change this file at the moment.
+      properties:
+        project_id: {$ref: '#/components/schemas/Id'}
+        agent_id: {$ref: '#/components/schemas/Id'}
+        agent_name: {type: string}
+        state: {type: string, enum: [running, unknown, terminal]}
+    FileEntry:
+      type: object
+      additionalProperties: false
+      required: [name, path, kind, size, modified_at, hidden]
+      properties:
+        name: {type: string}
+        path: {$ref: '#/components/schemas/ReviewPath'}
+        kind: {type: string, enum: [directory, file, link, other], description: 'link and other cannot be opened; other is Git data, a device or an unreadable name.'}
+        size: {type: [integer, 'null'], minimum: 0}
+        modified_at: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}]}
+        hidden: {type: boolean, description: 'Build output, dependencies or Git data; not shown unless the Owner asks.'}
+    FileList:
+      type: object
+      additionalProperties: false
+      required: [folder_id, path, items, truncated]
+      properties:
+        folder_id: {$ref: '#/components/schemas/Id'}
+        path: {type: string, maxLength: 4096, description: Empty for the folder itself.}
+        items: {type: array, items: {$ref: '#/components/schemas/FileEntry'}}
+        truncated: {type: boolean}
+    FoundFiles:
+      type: object
+      additionalProperties: false
+      required: [items, truncated]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ReviewPath'}}
+        truncated: {type: boolean}
+    FileState:
+      type: object
+      additionalProperties: false
+      required: [path, exists, digest, writers]
+      properties:
+        path: {$ref: '#/components/schemas/ReviewPath'}
+        exists: {type: boolean}
+        digest: {type: [string, 'null'], pattern: '^[0-9a-f]{64}$', description: 'Null when the file is missing, larger than 5 MiB, or held by another program just now (exists is true, the version unknown).'}
+        writers: {type: array, items: {$ref: '#/components/schemas/FileWriter'}}
+    FileDocument:
+      type: object
+      additionalProperties: false
+      required: [path, size, modified_at, digest, kind, content, encoding, encoding_source, bom,
+                 line_endings, read_only_reason, owner_agent_ids, writers]
+      properties:
+        path: {$ref: '#/components/schemas/ReviewPath'}
+        size: {type: integer, minimum: 0}
+        modified_at: {$ref: '#/components/schemas/Timestamp'}
+        digest: {type: [string, 'null'], pattern: '^[0-9a-f]{64}$', description: SHA-256 of the bytes on disk; null when the file is too large to read.}
+        kind: {type: string, enum: [text, binary, too_large]}
+        content: {type: [string, 'null'], description: 'Complete text without BOM, line endings as on disk; null unless kind is text.'}
+        encoding: {anyOf: [{$ref: '#/components/schemas/TextEncoding'}, {type: 'null'}]}
+        encoding_source:
+          type: [string, 'null']
+          enum: [bom, detected, guessed, chosen, null]
+          description: guessed needs the Owner's choice before the file can be saved.
+        bom: {type: boolean}
+        line_endings: {anyOf: [{$ref: '#/components/schemas/LineEndings'}, {type: 'null'}]}
+        read_only_reason: {anyOf: [{$ref: '#/components/schemas/ReadOnlyReason'}, {type: 'null'}]}
+        owner_agent_ids: {type: array, items: {$ref: '#/components/schemas/Id'}}
+        writers: {type: array, items: {$ref: '#/components/schemas/FileWriter'}}
+    SaveDocumentRequest:
+      type: object
+      additionalProperties: false
+      required: [content, encoding, encoding_chosen]
+      properties:
+        content: {type: string, description: 'Complete new text without BOM, with the line endings to write.'}
+        encoding: {$ref: '#/components/schemas/TextEncoding'}
+        encoding_chosen: {type: boolean, description: True when the Owner chose the encoding; a guessed one is refused with 422 encoding_uncertain.}
+    SavedDocument:
+      type: object
+      additionalProperties: false
+      required: [path, size, modified_at, digest, line_endings]
+      properties:
+        path: {$ref: '#/components/schemas/ReviewPath'}
+        size: {type: integer, minimum: 0}
+        modified_at: {$ref: '#/components/schemas/Timestamp'}
+        digest: {type: string, pattern: '^[0-9a-f]{64}$'}
+        line_endings: {$ref: '#/components/schemas/LineEndings'}
+    SaveConflict:
+      type: object
+      additionalProperties: false
+      required: [code, message, details, request_id, retryable]
+      description: Error plus the version on disk when code is file_changed.
+      properties:
+        code: {type: string, pattern: '^[a-z][a-z0-9_]+$'}
+        message: {type: string, maxLength: 2000}
+        details: {type: array, maxItems: 0, items: {}}
+        request_id: {$ref: '#/components/schemas/Id'}
+        retryable: {type: boolean}
+        current: {$ref: '#/components/schemas/FileDocument'}
+    FileContent:
+      type: object
+      additionalProperties: false
+      required: [path, rev, content, is_binary, is_lfs, truncated, owner_agent_ids]
+      properties:
+        path: {$ref: '#/components/schemas/ReviewPath'}
+        rev: {type: string, enum: [worktree, HEAD]}
+        content: {type: [string, 'null']}
+        is_binary: {type: boolean}
+        is_lfs: {type: boolean}
+        truncated: {type: boolean}
+        owner_agent_ids: {type: array, items: {$ref: '#/components/schemas/Id'}}
+    ReplyRequest:
+      type: object
+      additionalProperties: false
+      required: [body, expected_revision]
+      properties:
+        body: {type: string, minLength: 1, maxLength: 65536}
+        expected_revision: {$ref: '#/components/schemas/Revision'}
+        wake_agent_id: {$ref: '#/components/schemas/Id'}
+        review_snapshot: {$ref: '#/components/schemas/ReviewSnapshot'}
+    ReplyReceipt:
+      type: object
+      additionalProperties: false
+      required: [reply_id, thread_ref, revision, stamped_at, sync_state, wake_state, wake_delivery, reason]
+      properties:
+        reply_id: {$ref: '#/components/schemas/Id', description: 'Service receipt ID, not a rewritten markdown comment identifier.'}
+        thread_ref: {$ref: '#/components/schemas/ThreadRef'}
+        revision: {$ref: '#/components/schemas/Revision'}
+        stamped_at: {$ref: '#/components/schemas/Timestamp'}
+        sync_state: {type: string, enum: [synced, pending, failed]}
+        wake_state: {type: string, enum: [not_requested, queued, failed]}
+        wake_delivery: {anyOf: [{$ref: '#/components/schemas/Delivery'}, {type: 'null'}]}
+        reason: {type: [string, 'null'], maxLength: 2000}
+    RunOutput:
+      type: object
+      additionalProperties: false
+      required: [run_id, chunks, next_offset, eof, expires_at]
+      properties:
+        run_id: {$ref: '#/components/schemas/Id'}
+        chunks:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [offset, stream, text]
+            properties:
+              offset: {$ref: '#/components/schemas/EventCursor'}
+              stream: {type: string, enum: [stdout, stderr, system]}
+              text: {type: string, maxLength: 4096}
+        next_offset: {$ref: '#/components/schemas/EventCursor'}
+        eof: {type: boolean}
+        expires_at: {$ref: '#/components/schemas/Timestamp'}
+    McpServerName:
+      type: string
+      minLength: 1
+      maxLength: 32
+      pattern: '^[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?$'
+      description: Part of the tool names in every CLI. Unique without regard to case; names that a CLI uses itself are refused.
+    McpDigest:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Stands for everything that decides what is started or called. The name and the values of secrets are not part of it.
+    McpValue:
+      type: object
+      additionalProperties: false
+      required: [name, secret, value, hint]
+      description: An environment variable of a local server or a request header of a remote one.
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128}
+        secret: {type: boolean}
+        value: {type: [string, 'null'], description: Null for a secret.}
+        hint: {type: [string, 'null'], maxLength: 4, description: 'Last characters of a stored secret, empty for a short one. Null when the value is missing or not secret.'}
+    SaveMcpServerRequest:
+      type: object
+      additionalProperties: false
+      required: [name, kind, values]
+      description: |
+        local needs command and may have arguments and folder; remote needs address.
+        Plain values are stored in the database and are seen by whoever approves the
+        server. References such as ${NAME} or {env:NAME} are refused, because the CLIs
+        read them in different ways.
+      properties:
+        name: {$ref: '#/components/schemas/McpServerName'}
+        kind: {type: string, enum: [local, remote]}
+        command: {type: string, minLength: 1, maxLength: 1000, description: A full path or the name of a program that the PATH of this computer finds.}
+        arguments: {type: array, maxItems: 100, items: {type: string, maxLength: 4000}}
+        folder: {type: [string, 'null'], maxLength: 1000, description: 'Working folder. Without one the server starts in the folder of the agent, and under agy in a folder of MAS.'}
+        address: {type: string, minLength: 1, maxLength: 2000, description: 'https, or http for this computer and private networks. Without ? and without a password; a key goes into a header.'}
+        values: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/McpValueInput'}}
+    McpValueInput:
+      type: object
+      additionalProperties: false
+      required: [name, secret]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128}
+        secret: {type: boolean}
+        value: {type: string, maxLength: 4000, description: Left out for a secret that stays as it is.}
+    McpTool:
+      type: object
+      additionalProperties: false
+      required: [name, title, description, effect]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 200}
+        title: {type: [string, 'null'], maxLength: 200}
+        description: {type: string, maxLength: 2000}
+        effect:
+          type: string
+          enum: [reads, adds, changes]
+          description: |
+            What the server says about the tool, which MAS cannot check: it only reads,
+            it changes things but deletes nothing, or it may change and delete. A tool
+            without such a statement counts as changes.
+    McpTest:
+      type: object
+      additionalProperties: false
+      required: [ok, detail, server_name, server_version, protocol_version, stderr, tested_at]
+      properties:
+        ok: {type: boolean}
+        detail: {type: string, maxLength: 2000}
+        server_name: {type: [string, 'null'], maxLength: 200}
+        server_version: {type: [string, 'null'], maxLength: 100}
+        protocol_version: {type: [string, 'null'], maxLength: 40}
+        stderr: {type: [string, 'null'], maxLength: 8000, description: Last lines the program wrote to standard error. Secrets are replaced.}
+        tested_at: {$ref: '#/components/schemas/Timestamp'}
+    McpServer:
+      type: object
+      additionalProperties: false
+      required: [server_id, name, kind, command, program, arguments, folder, address, values, digest,
+                 approved_at, problem, warnings, last_test, tools, agents]
+      properties:
+        server_id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/McpServerName'}
+        kind: {type: string, enum: [local, remote]}
+        command: {type: [string, 'null'], description: As entered.}
+        program: {type: [string, 'null'], description: Full path of the file that is started.}
+        arguments: {type: array, items: {type: string}}
+        folder: {type: [string, 'null']}
+        address: {type: [string, 'null']}
+        values: {type: array, items: {$ref: '#/components/schemas/McpValue'}}
+        digest: {$ref: '#/components/schemas/McpDigest'}
+        approved_at: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}], description: Null until this very definition is approved.}
+        problem: {type: [string, 'null'], maxLength: 2000, description: 'Why it cannot start now, for example because a secret has no value yet.'}
+        warnings: {type: array, items: {type: string, maxLength: 2000}, description: 'For example an argument that looks like a secret.'}
+        last_test: {anyOf: [{$ref: '#/components/schemas/McpTest'}, {type: 'null'}], description: Of this definition.}
+        tools: {type: array, items: {$ref: '#/components/schemas/McpTool'}, description: 'Found by the last successful test of this definition.'}
+        agents:
+          type: array
+          description: Agents that use it now.
+          items:
+            type: object
+            additionalProperties: false
+            required: [project_id, project_name, agent_id, agent_name]
+            properties:
+              project_id: {$ref: '#/components/schemas/Id'}
+              project_name: {type: string}
+              agent_id: {$ref: '#/components/schemas/Id'}
+              agent_name: {type: string}
+    McpImportSource:
+      type: object
+      additionalProperties: false
+      required: [program, label, path, problem, items]
+      properties:
+        program: {type: string, enum: [claude, codex]}
+        label: {type: string, maxLength: 200}
+        path: {type: string, maxLength: 4096}
+        problem: {type: [string, 'null'], maxLength: 2000, description: Why the file could not be read.}
+        items: {type: array, items: {$ref: '#/components/schemas/McpImportItem'}}
+    McpImportItem:
+      type: object
+      additionalProperties: false
+      required: [import_id, name, original_name, kind, command, arguments, folder, address, values, problem, already_listed]
+      properties:
+        import_id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/McpServerName', description: 'The name it gets in MAS; it can be changed later.'}
+        original_name: {type: string, maxLength: 200}
+        kind: {type: string, enum: [local, remote]}
+        command: {type: [string, 'null']}
+        arguments: {type: array, items: {type: string}, description: Text that looks like a secret is replaced.}
+        folder: {type: [string, 'null']}
+        address: {type: [string, 'null']}
+        values: {type: array, items: {$ref: '#/components/schemas/McpValue'}, description: 'A secret without hint takes its value from elsewhere; it must be entered in MAS.'}
+        problem: {type: [string, 'null'], maxLength: 2000, description: Why it cannot be copied.}
+        already_listed: {type: boolean, description: MAS has a server with the same definition.}
+    McpToolChoice:
+      type: [array, 'null']
+      maxItems: 500
+      uniqueItems: true
+      items: {type: string, minLength: 1, maxLength: 200}
+      description: Names of the allowed tools. Null allows every tool of the server, also those it adds later.
+    AgentMcpServers:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AgentMcpServer'}}
+    AgentMcpServer:
+      type: object
+      additionalProperties: false
+      required: [server_id, name, tools, problem]
+      properties:
+        server_id: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/McpServerName'}
+        tools: {$ref: '#/components/schemas/McpToolChoice'}
+        problem: {type: [string, 'null'], maxLength: 2000, description: 'Why the next run of the agent cannot start with it, for example because its definition changed.'}
+
+# Later, deliberately NOT paths in slice 1:
+# - archive/delete and import preview/export; session replacement/start --fresh
+# - live mid-turn messaging
+# - doctor/doctor-runs, commits, leases/grant/revoke, rituals/manual/scheduled runs
+# - streamed output follow (slice 1 polls bounded JSON chunks)
+# - Gemini CLI after v1; remote execution excluded
+# Later events: session.replaced, commit.recorded, lease.changed,
+# ritual.state_changed, doctor.completed. Do not emit them under this schema.

@@ -33,7 +33,7 @@ All 17 checks passed in each of the four runs: full and slim bundle, each in a p
 ## Commands
 
 ```text
-uv run --no-project build_bundle.py --mas D:/AIStudio/multi-agents-system/mas --python <standalone CPython 3.12.12 folder> --uv <uv.exe> --out bundle/slim --work work/build --slim
+uv run --no-project build_bundle.py --mas <MAS repository> --python <standalone CPython 3.12.12 folder> --uv <uv.exe> --out bundle/slim --work work/build --slim
 uv run --no-project --with psutil==7.2.2 run_test.py --bundle bundle/slim --work work/run --case plain
 uv run --no-project --with psutil==7.2.2 run_test.py --bundle bundle/slim --work work/run --case special
 ```

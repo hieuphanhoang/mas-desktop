@@ -1,8 +1,8 @@
 # MAS Desktop
 
-A Windows window around [MAS](../multi-agents-system/mas): open folders, read and edit files, and run your team of agents. The plan and what is done so far are in [PLAN.md](PLAN.md).
+A Windows app to open folders, read and edit files, chat with AI models, and run your team of agents. Everything it needs is in this repository: the window, and in [engine/](engine/README.md) the MAS engine with all pages. The plan and what is done so far are in [PLAN.md](PLAN.md).
 
-There are two ways to run it: install it with the [installer](#installer), or start it [from this folder](#from-this-folder) with a MAS checkout as its engine.
+There are two ways to run it: install it with the [installer](#installer), or start it [from this folder](#from-this-folder).
 
 ## Installer
 
@@ -11,7 +11,7 @@ Start `mas-desktop-setup-<version>.exe`. It installs for your Windows account on
 - **Windows warns, because the installer is not signed.** "Windows protected your PC" appears: choose *More info*, then *Run anyway*, only if you built the file yourself or its SHA-256 matches the one you were given (`Get-FileHash <file>`). Where Smart App Control is on, Windows may block the app without such a choice.
 - **Another version:** start its installer over the old one. An open app is asked to quit first, with its usual question about working agents; the installer never ends it by force. The first start of the new version copies the database into `registry-backups` in the data folder. An older version does not start on data that a newer one has used, and says how to go back.
 - **Uninstall** in the Windows settings under Apps. Your projects and the MAS data stay, and the uninstaller says where.
-- The installed app and the one from this folder share the data folder, so only one of them runs at a time. Data in a MAS checkout is offered only by the app started from this folder.
+- The installed app and the one from this folder share the data folder, so only one of them runs at a time. Data of the `mas` command in `engine\` is offered only by the app started from this folder.
 
 Silent use: `/S` installs without a window, `/D=<folder>` (last, without quotes) chooses an empty folder. Exit code 3 means that the app was still open and nothing was changed; 4 means that the folder holds other files or is one where MAS keeps its data.
 
@@ -20,10 +20,10 @@ Silent use: `/S` installs without a window, `/D=<folder>` (last, without quotes)
 You need git, Node 24 and `uv`, and the internet for the first build:
 
 ```text
-uv run --no-project packaging/build.py --mas ..\multi-agents-system\mas
+uv run --no-project packaging/build.py
 ```
 
-It takes about four minutes. The result is in `work\installer\`: the installer and a `.json` file with its SHA-256 and the commits and versions inside. Only committed files get in. `--help` lists the options, such as other repositories, commits and folders. Both repositories must have the same version number (`package.json` here, `backend/pyproject.toml` in MAS); raise it for every installer you give away.
+It takes about four minutes. The result is in `work\installer\`: the installer and a `.json` file with its SHA-256 and the commit and versions inside. Only committed files get in. `--help` lists the options, such as another commit or folder. `package.json` and `engine/backend/pyproject.toml` must have the same version number; raise it for every installer you give away.
 
 The licence texts of everything inside are in `resources\engine\licenses` of the install folder. Electron's own are in the install folder itself.
 
@@ -37,19 +37,24 @@ You need Node 24 and `uv`. From this folder:
 npm ci
 node node_modules/electron/install.js
 npm run build
+uv sync --project engine/backend --frozen
+npm --prefix engine/frontend ci
+npm --prefix engine/frontend run build
 ```
 
-Then the engine. The app uses the first of these folders that has `backend\.venv`:
-
-1. `engine\` in this folder: a second working copy (git worktree) of the MAS repository. It holds the version this app is developed with.
-2. `..\multi-agents-system\mas`: your normal MAS checkout.
-
-From the engine folder:
+The repository has no `.gitignore`. In a new clone, add these lines to `.git/info/exclude`, so that Git does not list what the setup makes:
 
 ```text
-uv sync --project backend --frozen
-npm --prefix frontend ci
-npm --prefix frontend run build
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+*.tsbuildinfo
+/dist/
+/work/
+/engine/dist/
+/engine/frontend/dist/
+/engine/backend/state/
 ```
 
 ### Start
@@ -66,8 +71,13 @@ powershell -ExecutionPolicy Bypass -File scripts\make-shortcut.ps1
 
 ## What to expect
 
-- **First start.** If this computer already has MAS data, the app asks whether to use it, move it into the app's own folder, or start fresh. Nothing is changed before you answer.
-- **Workspace** is the first page: open a folder, find a file with Ctrl+P, read and edit it. Ctrl+S saves only while the file on disk is still the version you opened. If an agent changed it meanwhile, the app shows both versions and you choose. The MAS README (section 9) has the details.
+- **First start.** If this computer already has MAS data, the app asks whether to use it, move it into the app's own folder, or start fresh. Nothing is changed before you answer. It looks in its own folder, in `%LOCALAPPDATA%\mas\state` and, when started from this folder, in `engine\backend\state`. For data in another place, such as an older MAS folder, start the app once like this in PowerShell:
+
+  ```text
+  $env:MAS_DESKTOP_EXISTING = '["D:/path/to/mas/backend/state"]'; npm start
+  ```
+
+- **Workspace** is the first page: open a folder, find a file with Ctrl+P, read and edit it. Ctrl+S saves only while the file on disk is still the version you opened. If an agent changed it meanwhile, the app shows both versions and you choose. The [engine's guide](engine/README.md) (section 9) has the details.
 - **Chat** (Ctrl+J, or Ctrl+L to add the selected lines) asks a model about the opened folder, through your Claude, ChatGPT or Google sign-in or an API key. It can read the folder but not change it. Each answer says which connection gave it.
 - **Connections** holds the sign-ins and API keys, **MCP servers** the extra tools that you approve and give to single agents.
 - **Folders of others.** Opening a folder runs nothing, and an agent that starts in it does not start the servers, hooks or plugins that the folder brings along. An agent that may run commands can still decide to run a program from the folder.
@@ -96,11 +106,10 @@ To choose the data folder again, quit the app and remove `stateDir` from `settin
 | [src/firstStart.ts](src/firstStart.ts), [src/otherEngine.ts](src/otherEngine.ts) | Existing data; an engine the app did not start |
 | [src/words.ts](src/words.ts) | Every text of the native dialogs |
 | [packaging/](packaging/) | [build.py](packaging/build.py) makes the installer, [installer.nsh](packaging/installer.nsh) closes a running app and keeps the data |
+| [engine/](engine/README.md) | The MAS engine: Python service (`backend/`), all pages including the Workspace (`frontend/`) and the API contract (`docs/contract/`) |
 | [spikes/](spikes/) | Phase 0 test code. The app does not use it. |
 
-All pages, including the Workspace, are in the MAS repository under `frontend/`.
-
-`npm test` compiles the app and runs its tests in about a minute. They start the real app, off screen, with made-up data and simulated agents. They need the `engine\` folder; set `MAS_DESKTOP_ENGINE` to use another one.
+`npm test` compiles the app and runs its tests in about a minute. They start the real app, off screen, with made-up data and simulated agents. The engine has its own tests: `uv run --project engine/backend pytest engine/backend` and `npm --prefix engine/frontend test`. `MAS_DESKTOP_ENGINE` makes the app use the engine in another folder.
 
 `node tests/installed.mjs <older setup.exe> <newer setup.exe>` installs, uses, upgrades and removes a test build in about four minutes and leaves nothing behind. Make the two files with `packaging/build.py --name "MAS Desktop Test" --version 0.1.0 --out work\installer-test`, and again with a higher version. The app window appears on the screen meanwhile.
 

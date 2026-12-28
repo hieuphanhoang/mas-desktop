@@ -1,6 +1,6 @@
 """opencode: which key a run uses, and MCP isolation. Free: the model is the local stub, outside requests are refused.
 
-    uv run --no-project opencode_probe.py [--mas-src <mas>/backend/src]
+    uv run --no-project opencode_probe.py [--mas-src <engine>/backend/src]
 
 The run settings are the ones MAS uses today (its own `launch_environment`, imported read-only) plus the change under test.
 Data, state, cache and, where noted, config go to throwaway XDG folders, so the owner's opencode history is not touched.
@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 from common import CLI, FAKE, HERE, WORK, DenyProxy, denied, environment, redact, run_lines, save
 from stub_api import Stub
 
-MAS_SRC = Path(sys.argv[sys.argv.index("--mas-src") + 1] if "--mas-src" in sys.argv else r"D:\AIStudio\multi-agents-system\mas\backend\src")
+MAS_SRC = Path(sys.argv[sys.argv.index("--mas-src") + 1] if "--mas-src" in sys.argv else HERE.parents[1] / "engine/backend/src")
 sys.path.insert(0, str(MAS_SRC))
 from mas_backend.opencode import launch_environment  # noqa: E402
 

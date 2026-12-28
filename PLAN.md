@@ -1,6 +1,6 @@
 # PLAN: MAS Desktop
 
-A Windows desktop app built on the existing MAS (`D:\AIStudio\multi-agents-system\mas`): open folders, read and edit code and Markdown, chat with AI models, and run a team of agents, using your CLI subscriptions or API keys, with MCP servers.
+A Windows desktop app built on MAS, whose engine and pages are part of this repository ([engine/](engine/README.md)): open folders, read and edit code and Markdown, chat with AI models, and run a team of agents, using your CLI subscriptions or API keys, with MCP servers.
 
 | | |
 |---|---|
@@ -8,6 +8,8 @@ A Windows desktop app built on the existing MAS (`D:\AIStudio\multi-agents-syste
 | Agreed by | Claude Opus 5.6, Codex GPT-6.3 Astra, agy Gemini 4 Carbon (see [section 9](#9-how-the-three-reviewers-agreed)) |
 | Who builds it | Claude only for now. Codex and agy join as builders later, when the Owner says so |
 | Next step | The Owner tries the app. A chat with a real Google API key works ([test](tests/live-chat.mjs)); keys of Anthropic and OpenAI are untested, because they cost money. Phase 5 only when the Owner decides it |
+
+Where this plan or its results name `mas/`, that code is now in `engine/` (since 2026-12-28).
 
 ## 1. What you asked for, and where it lands
 
@@ -57,7 +59,7 @@ The engine stays as it is and gains new parts. The desktop part is a thin window
 | # | Decision | Why |
 |---|---|---|
 | 1 | **Electron** for the desktop window, not Tauri | Same language as the MAS UI, no Rust to install, same browser engine on every PC, and Hermes already does it this way over a Python service. The cost is a larger installer and more memory. |
-| 2 | **Two places for code.** `mas/` keeps the engine, the API contract and all pages. `multi-agents-app/` (its own git repository) holds the window, tray, installer and app documents. | One UI to maintain. During development the app runs from the `mas/` checkout; a release pins one MAS wheel by version and SHA-256. |
+| 2 | **One repository.** `engine/` holds the engine, the API contract and all pages; the rest holds the window, tray, installer and app documents. The app needs no other MAS folder. (Until 2026-12-28 the engine was in the separate `mas/` repository.) | One clone is enough to build, run, test and package the app. An installer is made from one commit. |
 | 3 | **An opened folder is a MAS project with no agents.** Opening writes nothing into it; only your own saves or a team setup do. A folder MAS already knows opens as it is, with its team unchanged. | MAS already accepts this, so no second folder system is needed. |
 | 4 | **Every chat and agent uses one named connection**, for example "Claude subscription" or "OpenAI key - work". | You always see what pays for a run. Changing the connection of an existing session needs your confirmation. |
 | 5 | **Keys live in Windows Credential Manager.** The database stores only a name and the last 4 characters. | Keys never appear in project files, logs, command lines or API answers. If the store is unavailable, saving fails; there is no plain-text fallback. |
@@ -205,7 +207,7 @@ Sources: [Anthropic legal](https://code.claude.com/docs/en/legal-and-compliance)
 **Working method**
 - For now Claude does all the work, in `mas/backend/` too, although the `mas/` roster gives that folder to Codex (Owner's decision, 2026-12-25). Codex and agy do not write, review or test this project's code.
 - Codex and agy are still started as test subjects: to prove that the app can run them as agents.
-- Claude reviews each change in a separate pass before it is committed. Changes in `mas/` are still logged in its `.handoff/`.
+- Claude reviews each change in a separate pass before it is committed. Changes in `engine/` are described in the commits; the agent log of `mas/` did not move here.
 - The Owner allowed merges into `master` of this repository (2026-12-25) and into `main` of `mas/` (2026-12-27), so finished and tested phases are merged without asking until Phase 4 is done. Global installs, changes to the CLIs' own settings, runs billed to an API key and every push still need the Owner's approval. Phase 5 starts only when the Owner decides it.
 
 ## 8. Later, not planned yet
@@ -259,3 +261,4 @@ Claude wrote the first draft. Codex and agy checked it against the code without 
 | 2026-12-28 | "Quit when they finish" keeps waiting when the engine answers late, and asks before it stops anything | The same review: one answer that took over three seconds cancelled the running work | [app.test.mjs](tests/app.test.mjs) |
 | 2026-12-28 | The data question offers every data folder of the app, the latest first | The same review: after lost settings only the oldest one was offered | [app.test.mjs](tests/app.test.mjs) |
 | 2026-12-28 | One chat was tested with a real API key of Google and the model `gemini-3.6-flash`, which is in Google's free tier | The Owner allowed it for this key. It searched the folder, read a file and answered correctly, and the app showed the connection and the last 4 characters of the key | [live-chat.mjs](tests/live-chat.mjs) |
+| 2026-12-28 | The engine moved from `mas/` into `engine/` of this repository, as an independent copy. The app no longer looks for a `mas/` folder, and the installer is built from this repository alone | The Owner's message: the app must work without `mas/` before it goes to GitHub. The first commit of `engine/` is identical to `mas/` at `ee60772`, without its agent log. Later changes in one do not reach the other | [build.py](packaging/build.py), [paths.ts](src/paths.ts) |
