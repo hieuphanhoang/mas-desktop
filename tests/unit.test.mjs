@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { freshFolder, dataQuestion, moveBlocker } from "../dist/firstStart.js";
+import { freshFolder, dataQuestion, moveBlocker, ownFolders } from "../dist/firstStart.js";
 import { clean, SettingsFile } from "../dist/settings.js";
 import { mayRequest, webLink, withSecret } from "../dist/window.js";
 import { busy, otherEngineQuestion, quitQuestion, unsavedQuestion } from "../dist/words.js";
@@ -70,6 +70,9 @@ test("a fresh start never lands on old data", () => {
       fs.writeFileSync(path.join(folder, name, file), "");
     }
     assert.equal(freshFolder(folder), path.join(folder, "state-3"));
+    for (const name of ["state-10", "state-x", "window"]) fs.mkdirSync(path.join(folder, name));
+    assert.deepEqual(ownFolders(folder).map((one) => path.basename(one)), ["state-10", "state-2", "state"]);
+    assert.deepEqual(ownFolders(path.join(folder, "nothing")), [path.join(folder, "nothing", "state")]);
   } finally {
     fs.rmSync(folder, { recursive: true });
   }

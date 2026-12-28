@@ -13,7 +13,7 @@ Start `mas-desktop-setup-<version>.exe`. It installs for your Windows account on
 - **Uninstall** in the Windows settings under Apps. Your projects and the MAS data stay, and the uninstaller says where.
 - The installed app and the one from this folder share the data folder, so only one of them runs at a time. Data in a MAS checkout is offered only by the app started from this folder.
 
-Silent use: `/S` installs without a window, `/D=<folder>` (last, without quotes) chooses an empty folder. Exit code 3 means that the app was still open and nothing was changed; 4 means that the folder holds other files.
+Silent use: `/S` installs without a window, `/D=<folder>` (last, without quotes) chooses an empty folder. Exit code 3 means that the app was still open and nothing was changed; 4 means that the folder holds other files or is one where MAS keeps its data.
 
 ### Build it
 
@@ -103,6 +103,8 @@ All pages, including the Workspace, are in the MAS repository under `frontend/`.
 `npm test` compiles the app and runs its tests in about a minute. They start the real app, off screen, with made-up data and simulated agents. They need the `engine\` folder; set `MAS_DESKTOP_ENGINE` to use another one.
 
 `node tests/installed.mjs <older setup.exe> <newer setup.exe>` installs, uses, upgrades and removes a test build in about four minutes and leaves nothing behind. Make the two files with `packaging/build.py --name "MAS Desktop Test" --version 0.1.0 --out work\installer-test`, and again with a higher version. The app window appears on the screen meanwhile.
+
+`node tests/sandbox.mjs <older setup.exe> <newer setup.exe> work\installer\mas-desktop-setup-<version>.exe` runs the same test on a clean Windows, in Windows Sandbox, and takes a picture of what Windows says about the downloaded real installer. Windows Sandbox must be turned on (needs Windows Pro, administrator rights and a restart). It brings its own Node and Python, which the sandbox does not install.
 
 Three tests use real models and are not part of `npm test`. Each word after the name is one short run on that subscription:
 

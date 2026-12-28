@@ -80,6 +80,20 @@ try {
   assert.deepEqual(fs.readdirSync(path.join(WORK, "occupied")), ["thesis.txt"]);
   step("refused to install into a folder with other files");
 
+  // The app's data folder is not there yet on a new PC, so being empty does not make it a good place.
+  const reserved = path.join(process.env.LOCALAPPDATA, NAME), clean = process.env.USERNAME === "WDAGUtilityAccount";
+  assert.equal(fs.existsSync(reserved), false);
+  const places = [reserved, reserved.toUpperCase(), path.join(reserved, "state"), path.join(reserved, "state/deeper"), ...(clean ? [path.join(process.env.LOCALAPPDATA, "mas"), path.join(process.env.LOCALAPPDATA, "mas/state")] : [])];
+  const files = (folder) => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory());
+  try {
+    // The second time each folder exists: electron-builder makes the chosen folder before anything can refuse it.
+    for (const place of [...places, ...places]) assert.equal(await setup(older, path.normalize(place)), 4, place);
+    assert.deepEqual(files(reserved), []);
+  } finally {
+    if (!files(reserved).length) fs.rmSync(reserved, { recursive: true });
+  }
+  step("refused to install where MAS keeps its data");
+
   assert.equal(await setup(older), 0);
   assert.ok(fs.existsSync(EXE) && fs.existsSync(MENU));
   assert.deepEqual(fs.readdirSync(path.join(ENGINE, "bin")), ["mas.exe"]);
@@ -190,7 +204,7 @@ try {
   assert.ok(fs.existsSync(path.join(DATA, "state/registry.sqlite3")));
   assert.ok(fs.readFileSync(path.join(root, "src/main.c"), "utf8").includes("edited in the installed app"));
   step(`uninstalled: no files, Start menu entry or registry keys are left; the data is\n        "${told.text.replaceAll(/\s+/g, " ")}"`);
-  console.log(`\nPASS on Windows ${os.release()} with an emptied environment. This is not a clean Windows.`);
+  console.log(`\nPASS on Windows ${os.release()} ${process.env.USERNAME === "WDAGUtilityAccount" ? "in Windows Sandbox, a clean Windows" : "with an emptied environment. This is not a clean Windows"}.`);
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

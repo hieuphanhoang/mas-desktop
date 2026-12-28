@@ -5,6 +5,11 @@
 
 Var masInUse
 Var masTries
+!ifndef BUILD_UNINSTALLER
+  Var masTarget
+  Var masLength
+  Var masPart
+!endif
 
 ; Windows opens the file of a running program for reading only.
 !macro masCheckFile FILE
@@ -68,8 +73,33 @@ Var masTries
   !endif
 !macroend
 
-; Uninstalling removes the whole install folder, so it must hold nothing else.
+; Refuses when OUTER is INNER or one of the folders above it. Capital letters make no difference.
+!macro masRefuseWithin OUTER INNER DATA
+  StrLen $masLength "${OUTER}\"
+  StrCpy $masPart "${INNER}\" $masLength
+  ${If} $masPart == "${OUTER}\"
+    MessageBox MB_OK|MB_ICONSTOP "MAS keeps its data in ${DATA}. Choose another folder for the program: an upgrade or uninstall removes everything in it." /SD IDOK
+    SetErrorLevel 4
+    Quit
+  ${EndIf}
+!macroend
+
+!macro masRefuseOverlap DATA
+  !insertmacro masRefuseWithin "$masTarget" "${DATA}" "${DATA}"
+  !insertmacro masRefuseWithin "${DATA}" "$masTarget" "${DATA}"
+!macroend
+
+; Uninstalling removes the whole install folder, so it must hold nothing else, now and later.
 !macro customInit
+  ClearErrors
+  GetFullPathName $masTarget "$INSTDIR"
+  ${If} ${Errors}
+  ${OrIf} $masTarget == ""
+    StrCpy $masTarget "$INSTDIR" ; its parent does not exist yet
+  ${EndIf}
+  ClearErrors
+  !insertmacro masRefuseOverlap "$LOCALAPPDATA\${PRODUCT_NAME}"
+  !insertmacro masRefuseOverlap "$LOCALAPPDATA\mas"
   ${If} $INSTDIR != "$LOCALAPPDATA\Programs\${APP_FILENAME}"
   ${AndIfNot} ${FileExists} "$INSTDIR\${UNINSTALL_FILENAME}"
     ${DirState} "$INSTDIR" $0

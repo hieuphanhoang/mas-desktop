@@ -105,6 +105,20 @@ describe("app", { concurrency: 6 }, () => {
     assertSamePath(again.settings().stateDir, path.join(one.data, "state-2"));
     again.command("close");
     assert.equal(await again.ended(), 0);
+
+    // Settings lost once more: the newer data is offered first, and the older one is still there.
+    fs.rmSync(path.join(one.data, "settings.json"));
+    const third = app(env);
+    third.answer(["state-2", "Show the next data"], ["already on this computer", "Quit"]);
+    await third.spawn();
+    assert.equal(await third.ended(), 0);
+    assert.deepEqual(third.dialogs().map((d) => d.detail.split("\n")[0].split(/[\\/]/).at(-1)), ["state-2", "state"]);
+    const last = app(env);
+    last.answer(["state-2", "Use it"]);
+    await last.start();
+    assertSamePath(last.settings().stateDir, path.join(one.data, "state-2"));
+    last.command("close");
+    assert.equal(await last.ended(), 0);
   });
 
   it("waiting tasks block the move and are announced", async ({ folder, app }) => {
@@ -251,6 +265,29 @@ describe("app", { concurrency: 6 }, () => {
     assert.equal(one.dialogs().length, 2);
   });
 
+  it("work the Owner wants to finish is not cancelled because the engine answers late", async ({ folder, app }) => {
+    const one = await app({ MAS_DESKTOP_ENGINE_ARGS: SLOW }).start();
+    const ids = await team(one, path.join(folder, "project"));
+    const call = await startRun(one, ids);
+    const { pid } = readJson(path.join(one.data, "state/instance.json"));
+    const engine = (action) => python("-c", "import psutil, sys; getattr(psutil.Process(int(sys.argv[1])), sys.argv[2])()", String(pid), action);
+    await one.page.evaluate(() => window.masDesktop.quit());
+    await until("the question", () => one.dialogs().length === 1);
+    await engine("suspend"); // after the app knew about the work, before the answer
+    one.answer(["still working. Quit", "Quit when they finish"], ["does not answer", "Keep waiting"]);
+    await until("the second question", () => one.dialogs().length === 2 || one.child.exitCode !== null, 30_000);
+    assert.equal(one.child.exitCode, null, "the app gave up");
+    assert.deepEqual(one.dialogs()[1].buttons, ["Stop everything and quit", "Keep waiting"]);
+    await until("the answer", () => one.log().filter((e) => e.event === "answer").length === 2);
+    await engine("resume");
+    assert.equal(await one.ended(), 0);
+
+    const again = await app().start();
+    assert.equal((await again.api("GET", `${ids.url}/calls/${call}`)).body.process_outcome, "succeeded");
+    again.command("close");
+    assert.equal(await again.ended(), 0);
+  });
+
   it("an engine that hangs is ended only when the Owner says so", async ({ app }) => {
     const one = await app().start();
     const { pid } = readJson(path.join(one.data, "state/instance.json"));
@@ -295,11 +332,14 @@ describe("app", { concurrency: 6 }, () => {
     const port = await new Promise((resolve) => busy.listen(0, "127.0.0.1", () => resolve(busy.address().port)));
     const one = app();
     fs.writeFileSync(path.join(one.data, "settings.json"), JSON.stringify({ port }));
-    await one.start();
-    assert.notEqual(one.settings().port, port);
-    assert.ok(one.settings().port >= 20_000 && one.settings().port < 40_000);
-    assert.match(one.stub("balloon")[0].content, /new one/);
-    busy.close();
+    try {
+      await one.start();
+      assert.notEqual(one.settings().port, port);
+      assert.ok(one.settings().port >= 20_000 && one.settings().port < 40_000);
+      assert.match(one.stub("balloon")[0].content, /new one/);
+    } finally {
+      busy.close(); // or the test never ends
+    }
     one.command("close");
     assert.equal(await one.ended(), 0);
   });

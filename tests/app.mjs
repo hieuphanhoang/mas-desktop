@@ -66,9 +66,10 @@ export class App {
     fs.rmSync(path.join(this.data, "command.json"), { force: true });
     this.commands = 0;
     this.debug = await freePort();
+    const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env; // set in terminals of Electron programs; it would turn the app into plain Node
     this.child = spawn(ELECTRON, ["-r", path.join(import.meta.dirname, "stub.cjs"), `--remote-debugging-port=${this.debug}`, APP, ...args], {
       stdio: "ignore",
-      env: { ...process.env, MAS_DESKTOP_DATA: this.data, MAS_DESKTOP_ENGINE: ENGINE, MAS_DESKTOP_EXISTING: "[]",
+      env: { ...env, MAS_DESKTOP_DATA: this.data, MAS_DESKTOP_ENGINE: ENGINE, MAS_DESKTOP_EXISTING: "[]",
         MAS_DESKTOP_ENGINE_ARGS: JSON.stringify(["--fake-adapter", "--fake-delay", "0.3"]), ...this.env },
     });
     this.exited = new Promise((resolve) => this.child.once("exit", resolve));
@@ -128,6 +129,7 @@ export const it = (name, body, timeout = 120_000) => test(name, { timeout }, asy
     await until("no process left", async () => (await processes(folder)).length === 0, 5_000);
   } finally {
     for (const one of apps) await one.clean();
+    for (const [pid] of await processes(folder)) { try { process.kill(pid); } catch { /* already gone */ } } // an engine the test started itself
   }
 });
 
