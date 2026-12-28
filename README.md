@@ -106,8 +106,8 @@ All pages, including the Workspace, are in the MAS repository under `frontend/`.
 
 `node tests/sandbox.mjs <older setup.exe> <newer setup.exe> work\installer\mas-desktop-setup-<version>.exe` runs the same test on a clean Windows, in Windows Sandbox, and takes a picture of what Windows says about the downloaded real installer. Windows Sandbox must be turned on (needs Windows Pro, administrator rights and a restart). It brings its own Node and Python, which the sandbox does not install.
 
-Three tests use real models and are not part of `npm test`. Each word after the name is one short run on that subscription:
+Three tests use real models and are not part of `npm test`. Each word after the name is one short run on that subscription or key:
 
 - `node tests/live-agent.mjs`: a Claude agent changes a file that you have open with unsaved text.
-- `node tests/live-chat.mjs claude codex agy ollama`: the same question about a `.c` file through each connection. `ollama` is free and needs Ollama with `qwen3.5:latest`.
+- `node tests/live-chat.mjs claude codex agy ollama gemini`: the same question about a `.c` file through each connection. `ollama` is free and needs Ollama with `qwen3.5:latest`. `gemini` uses the key in `GEMINI_API_KEY` with a model of Google's free tier; Google may bill it if the key's project has billing on.
 - `node tests/live-servers.mjs --send with:claude with:codex with:agy without:claude without:codex`: agents with and without an MCP server. Without `--send` it only sets everything up, which is free.

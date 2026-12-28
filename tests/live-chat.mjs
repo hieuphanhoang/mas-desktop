@@ -1,21 +1,24 @@
 // The same question about a .c file through the Owner's subscriptions and through an API address with a key.
 //
-//   node tests/live-chat.mjs [ollama] [claude] [codex] [agy]      (default: only ollama, which is free)
+//   node tests/live-chat.mjs [ollama] [claude] [codex] [agy] [gemini]      (default: only ollama, which is free)
 //
 // claude, codex and agy each use one short run of a small model on your subscription, so this is not
-// part of npm test. "ollama" needs Ollama on this computer; its key is made up and deleted at the end.
+// part of npm test. "ollama" needs Ollama on this computer; its key is made up. "gemini" asks Google with the
+// key in GEMINI_API_KEY; its model is in Google's free tier, but Google may bill a project that has billing on.
+// Both keys go through the app into Windows Credential Manager and are deleted at the end.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { it, until, withProject } from "./app.mjs";
 
-const ADDRESS = "http://127.0.0.1:11434/v1", KEY = "made-up-key-for-a-test-0042";
 const WAYS = {
-  ollama: { name: "Ollama with a key", model: "qwen3.5:latest", login: /API key/ },
+  ollama: { name: "Ollama with a key", model: "qwen3.5:latest", login: /API key/,
+    connection: { provider: "openai_compatible", base_url: "http://127.0.0.1:11434/v1", key: "made-up-key-for-a-test-0042" } },
   claude: { name: "Claude subscription", model: "claude-haiku-5-5", effort: "low", login: /^Claude / },
   codex: { name: "ChatGPT subscription (Codex)", model: "gpt-6-luna", effort: "low", login: /ChatGPT/ },
   agy: { model: "gemini-4-neon-low", login: /Google/ },
+  gemini: { name: "Gemini with a key", model: "gemini-3.6-flash", login: /API key/, connection: { provider: "google", key: process.env.GEMINI_API_KEY } },
 };
 const chosen = process.argv.slice(2).length ? process.argv.slice(2) : ["ollama"];
 const QUESTION = "Which baud rate does main pass to uart_init? And in which other file is uart_init declared: look for it in the folder, and give its path and line as path:line. Answer in at most two sentences.";
@@ -30,18 +33,18 @@ it("live chat", async ({ folder, app }) => {
   assert.ok(declared > 0);
   const { body: { items } } = await one.api("GET", "/connections");
   WAYS.agy.name = items.find((c) => c.connection_id === "agy").name;
-  let key = null;
-  const failed = [];
+  const failed = [], keys = [];
   try {
-    if (chosen.includes("ollama")) {
-      const made = await one.api("POST", "/connections", { name: WAYS.ollama.name, provider: "openai_compatible", base_url: ADDRESS, key: KEY });
-      assert.equal(made.status, 201, JSON.stringify(made.body));
-      key = made.body.connection_id;
-      await page.reload();
+    for (const { name, connection } of chosen.map((id) => WAYS[id]).filter((way) => way.connection)) {
+      assert.ok(connection.key, `${name}: no key in the environment`);
+      const made = await one.api("POST", "/connections", { name, ...connection });
+      assert.equal(made.status, 201, `${name}: ${made.body?.error?.message ?? made.status}`);
+      keys.push(made.body.connection_id);
     }
+    if (keys.length) await page.reload();
     // The engine starts a CLI only after its own free test of the installed version.
     await until("the tests of the CLIs", async () => (await one.api("GET", "/capabilities")).body.adapters
-      .filter((a) => chosen.includes(a.harness)).every((a) => a.closed_run.state !== "checking"), 180_000);
+      .filter((a) => chosen.includes(a.harness)).every((a) => a.closed_run?.state !== "checking"), 180_000);
     await ui.open("main.c");
     for (const id of chosen) {
       const way = WAYS[id], chat = page.getByRole("region", { name: "Chat", exact: true });
@@ -86,7 +89,7 @@ it("live chat", async ({ folder, app }) => {
       }
     }
   } finally {
-    if (key) assert.equal((await one.api("DELETE", "/connections/" + key)).status, 200, "the made-up key is still in Credential Manager");
+    for (const key of keys) assert.equal((await one.api("DELETE", "/connections/" + key)).status, 200, "a key of this test is still in Credential Manager");
   }
   assert.deepEqual(failed, []);
   one.command("close");
