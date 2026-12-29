@@ -9,7 +9,7 @@ import { OtherEngine } from "./otherEngine";
 import { APP_ID, DATA, engineMode, existingData, findEngine, INSTALLED, LOGS } from "./paths";
 import { SettingsFile, type Settings } from "./settings";
 import { createWindow, currentPlace, lockContents, lockSession, openLink } from "./window";
-import { busy, crashQuestion, finishingQuestion, otherEngineQuestion, pageCrashQuestion, quitQuestion, silentQuestion, startFailedQuestion, stillSilentQuestion, unsavedQuestion, waitingForOther, workers, workersAre, type Question } from "./words";
+import { busy, crashQuestion, finishingQuestion, otherEngineQuestion, pageCrashQuestion, pageFailedQuestion, quitQuestion, silentQuestion, startFailedQuestion, stillSilentQuestion, unsavedQuestion, waitingForOther, workers, workersAre, type Question } from "./words";
 
 const ICONS = path.join(__dirname, "../assets");
 /** The installer starts the app once more with this switch and waits: the running app then asks and quits as usual. */
@@ -182,8 +182,19 @@ function openWindow() {
   show();
 }
 
+/** Windows can be out of network buffers for a moment, so a load that fails is tried again. In the end the Owner is
+ *  asked: an empty window would not say what is wrong. */
 async function loadPage() {
-  await win?.loadURL(engine!.origin + "/workspace").then(() => log("window-loaded"), (error: unknown) => log("window-failed", { message: String(error) }));
+  const from = engine!;
+  for (const pauses = [500, 1_500, 3_000]; win && !quitting && engine === from;) {
+    const failed = await win.loadURL(from.origin + "/workspace").then(() => null, (error: unknown) => String(error));
+    if (!failed) return log("window-loaded");
+    log("window-failed", { message: failed });
+    if (quitting || failed.includes("ERR_ABORTED")) return; // the window is closing, or another load took its place
+    const pause = pauses.shift();
+    if (pause) await new Promise((resolve) => setTimeout(resolve, pause));
+    else if (await ask(pageFailedQuestion(failed)) === "quit") return quit();
+  }
 }
 
 /** The X button: while agents run, the app goes on in the tray; otherwise it ends. */

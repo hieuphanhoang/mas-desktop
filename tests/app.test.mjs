@@ -300,6 +300,17 @@ describe("app", { concurrency: 6 }, () => {
     assert.equal(one.dialogs().length, 2);
   });
 
+  it("a page that does not load is tried again, and in the end the Owner is asked", async ({ app }) => {
+    const one = app({ STUB_FAILED_LOADS: "5" });
+    one.answer(["page of MAS Desktop could not be loaded", "Load the page again"]);
+    await one.start();
+    assert.equal(one.log().filter((e) => e.event === "window-failed").length, 5);
+    assert.equal(one.dialogs().length, 2); // after four tries, and after the one that the Owner asked for
+    assert.equal((await one.api("GET", "/service")).body.state, "running");
+    await one.page.evaluate(() => window.masDesktop.quit());
+    assert.equal(await one.ended(), 0);
+  });
+
   it("work the Owner wants to finish is not cancelled because the engine answers late", async ({ folder, app }) => {
     const one = await app({ MAS_DESKTOP_ENGINE_ARGS: SLOW }).start();
     const ids = await team(one, path.join(folder, "project"));
