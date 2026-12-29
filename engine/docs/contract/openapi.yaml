@@ -1187,7 +1187,9 @@ paths:
       description: |
         Counts from the next run on. A session that goes on may still remember the
         old words; every run is told that only the notes it gets count. updated_at
-        changes with the text and the kind, so it says how old the words are.
+        changes with the text and the kind, so it says how old the words are. Send
+        the one that the Owner saw: 409 revision_conflict when the words are others
+        by now.
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       requestBody:
         required: true
@@ -2928,8 +2930,9 @@ components:
     ChangedProjectNote:
       type: object
       additionalProperties: false
-      required: [kind, text, active]
+      required: [kind, text, active, updated_at]
       properties:
+        updated_at: {$ref: '#/components/schemas/Timestamp'}
         kind: {$ref: '#/components/schemas/NoteKind'}
         text: {$ref: '#/components/schemas/NoteText'}
         active: {type: boolean}

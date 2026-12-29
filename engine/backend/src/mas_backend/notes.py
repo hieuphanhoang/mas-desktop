@@ -60,9 +60,12 @@ def install_note_routes(app, runtime, body, mutation):
             raise Problem(404, "not_found", "This note does not exist any more.")
         return note
 
+    def shown(note):
+        return ProjectNote.model_validate(note).model_dump(mode="json")
+
     def save(project_id, note, status):
         store.put("project_note", f"{project_id}:{note['note_id']}", note)
-        return dict(status=status, body=ProjectNote.model_validate(note).model_dump(mode="json"))
+        return dict(status=status, body=shown(note))
 
     @app.get("/api/v1/projects/{project_id}/notes")
     async def list_notes(project_id: str):
@@ -98,6 +101,8 @@ def install_note_routes(app, runtime, body, mutation):
         def action():
             note = find(project_id, note_id)
             value, text = wish(ChangedProjectNote, data)
+            if data["updated_at"] != shown(note)["updated_at"]:
+                raise Problem(409, "revision_conflict", "This note has other words by now. Read it again before you change it.")
             if (text, data["kind"]) != (note["text"], note["kind"]):
                 note.update(text=text, kind=data["kind"], updated_at=stamp())
             return save(project_id, dict(note, active=value.active), 200)

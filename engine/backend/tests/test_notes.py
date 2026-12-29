@@ -33,7 +33,7 @@ def add(client, text, kind="note", project="mas-self", **more):
 
 
 def change(client, note, **more):
-    response = mutate(client, "PUT", f"{NOTES}/{note['note_id']}", dict({k: note[k] for k in ("kind", "text", "active")}, **more))
+    response = mutate(client, "PUT", f"{NOTES}/{note['note_id']}", dict({k: note[k] for k in ("kind", "text", "active", "updated_at")}, **more))
     assert response.status_code == 200, response.text
     contract_response(response, ONE, "put")
     return response.json()
@@ -71,10 +71,14 @@ def test_write_change_switch_off_and_remove(client, registered):
     assert new["updated_at"] > first["updated_at"] and new["created_at"] == first["created_at"]
     assert listed(client) == [new, second]
     assert change(client, second, kind="decision")["updated_at"] > new["updated_at"]
+    # Another window still shows the old words. Switching the note off there must not bring them back.
+    stale = dict({k: first[k] for k in ("kind", "text", "updated_at")}, active=False)
+    problem(mutate(client, "PUT", f"{NOTES}/{first['note_id']}", stale), 409, "revision_conflict")
+    assert listed(client)[1] == new
 
     remove(client, second)
     assert listed(client) == [new]
-    for method, data in (("PUT", dict(kind="note", text="x", active=True)), ("DELETE", None)):
+    for method, data in (("PUT", dict(kind="note", text="x", active=True, updated_at=new["updated_at"])), ("DELETE", None)):
         problem(mutate(client, method, f"{NOTES}/{second['note_id']}", data), 404, "not_found")
         problem(mutate(client, method, f"/projects/other/notes/{new['note_id']}", data), 404, "not_found")
     problem(client.get("/api/v1/projects/other/notes"), 404, "not_found")
@@ -87,7 +91,8 @@ def test_few_and_short(client, registered):
         problem(mutate(client, "POST", NOTES, data), 422, "validation_error")
     notes = [add(client, "\U0001f600" * 600) for _ in range(12)]
     assert "at most 12" in problem(mutate(client, "POST", NOTES, dict(kind="note", text="x")), 409, "too_many_notes")
-    for data in (None, dict(kind="note", text="x"), dict(kind="note", text="x", active="yes"), dict(kind="note", text="x" * 601, active=True)):
+    whole = dict(kind="note", text="x", active=True, updated_at=notes[0]["updated_at"])
+    for data in (None, dict(kind="note", text="x"), dict(whole, active="yes"), dict(whole, text="x" * 601), dict(whole, updated_at="yesterday"), dict(whole, updated_at=None)):
         problem(mutate(client, "PUT", f"{NOTES}/{notes[0]['note_id']}", data), 422, "validation_error")
     remove(client, notes[0])
     add(client, "x")

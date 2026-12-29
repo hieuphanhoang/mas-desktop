@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { idempotencyKey } from "../api/client";
 import { useNoteActions, useNotes } from "../api/queries";
-import type { NoteKind, ProjectNote, ThreadRef } from "../api/types";
+import { threadKey, type NoteKind, type ProjectNote, type ThreadRef } from "../api/types";
+import { dropDraft, hasDraft, useDraft } from "../lib/draft";
 import { KINDS, OLD, age, daysSince, size, sourceLink, startOf } from "../lib/notes";
 import type { Comment } from "../lib/threadSummary";
 import { Button, Empty, ErrorNote, Loading, Pill, Sep, fmtTime } from "./ui";
@@ -25,25 +26,32 @@ function Words({ n }: { n: ProjectNote }) {
 }
 
 /** The fields of a note. `onSave` gets words that fit. */
-function NoteForm({ label, start, limit, busy, error, full, onSave, onCancel, children }: {
+function NoteForm({ label, start, place, limit, busy, error, full, onSave, onCancel, children }: {
   label: string;
   start: { kind: NoteKind; text: string };
+  /** Where the text is kept while the Owner looks at another page. */
+  place: string;
   limit: number;
   busy: boolean;
   error: unknown;
   /** Set when the project has no place for one more note. */
   full?: string;
-  onSave: (note: { kind: NoteKind; text: string }) => void;
-  onCancel?: () => void;
+  /** Resolves to true when the note was saved. */
+  onSave: (note: { kind: NoteKind; text: string }) => Promise<boolean>;
+  onCancel: () => void;
   children?: React.ReactNode;
 }) {
-  const [kind, setKind] = useState(start.kind);
-  const [text, setText] = useState(start.text);
+  const [text, setText] = useDraft(place, start.text);
+  const [kind, setKind] = useDraft(`${place}#kind`, start.kind);
+  const drop = () => dropDraft(place, `${place}#kind`);
   const length = size(text.trim()), tooLong = length > limit;
+  const save = async () => {
+    if (!tooLong && !full && await onSave({ kind: kind as NoteKind, text: text.trim() })) drop();
+  };
   return (
-    <form className="form" aria-label={label} onSubmit={(e) => { e.preventDefault(); if (!tooLong && !full) onSave({ kind, text: text.trim() }); }}>
+    <form className="form" aria-label={label} onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <label className="field field--inline"><span>Kind</span>
-        <select value={kind} onChange={(e) => setKind(e.target.value as NoteKind)}>
+        <select value={kind} onChange={(e) => setKind(e.target.value)}>
           {(Object.keys(KINDS) as NoteKind[]).map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}
         </select>
       </label>
@@ -56,29 +64,74 @@ function NoteForm({ label, start, limit, busy, error, full, onSave, onCancel, ch
       <ErrorNote error={error} />
       <div className="row">
         <Button variant="primary" disabled={busy || !length || tooLong || !!full}>{label}</Button>
-        {onCancel && <Button type="button" onClick={onCancel}>Cancel</Button>}
+        <Button type="button" onClick={() => { drop(); onCancel(); }}>Cancel</Button>
       </div>
     </form>
   );
 }
 
 const full = (count: number, most: number) => (count >= most ? `This project has ${count} of ${most} notes. Remove one first.` : undefined);
+const saved = (answer: Promise<unknown>) => answer.then(() => true, () => false); // the form shows the error
+
+/** What a change means for the next run; null when there is nothing to know. */
+type News = "Changed. The next run gets the new words." | "Changed. Agents get this note when you switch it on." | "The next run does not get this note." | null;
+
+function NoteItem({ projectId, n, limit, onNews }: { projectId: string; n: ProjectNote; limit: number; onNews: (news: News) => void }) {
+  const { change, remove } = useNoteActions(projectId);
+  const place = `note/${projectId}/${n.note_id}`;
+  /** The note as it was when the Owner began to edit it. */
+  const [editing, setEditing] = useState<ProjectNote | null>(() => (hasDraft(place) ? n : null));
+  const [asked, setAsked] = useState(false);
+  const put = (v: Pick<ProjectNote, "kind" | "text" | "active">, news: News) =>
+    saved(change.mutateAsync({ note: n.note_id, kind: v.kind, text: v.text, active: v.active, updated_at: n.updated_at, key: idempotencyKey() }).then(() => onNews(news)));
+  const active = change.isPending ? change.variables.active : n.active;
+  if (editing) {
+    return (
+      <NoteForm label="Save note" start={editing} place={place} limit={limit} busy={change.isPending} error={change.error} onCancel={() => { change.reset(); setEditing(null); }}
+        onSave={async (v) => {
+          const done = await put({ ...v, active: n.active }, v.text === n.text && v.kind === n.kind ? null : n.active ? "Changed. The next run gets the new words." : "Changed. Agents get this note when you switch it on.");
+          if (done) setEditing(null);
+          return done;
+        }}>
+        {n.updated_at !== editing.updated_at && <div className="note note--warn small">This note was changed in the meantime. It now says: <span className="note-item__text">{n.text}</span></div>}
+      </NoteForm>
+    );
+  }
+  return (
+    <>
+      <Words n={n} />
+      <div className="row small">
+        <label className="check"><input type="checkbox" checked={active} disabled={change.isPending}
+          onChange={(e) => void put({ ...n, active: e.target.checked }, e.target.checked ? null : "The next run does not get this note.")} /><span>Agents get it</span></label>
+        <button type="button" className="linklike" onClick={() => { change.reset(); setAsked(false); setEditing(n); }}>Edit</button>
+        <button type="button" className="linklike" onClick={() => { remove.reset(); setAsked(true); }}>Remove</button>
+        {n.active && daysSince(n.updated_at) >= OLD && <Pill tone="warn">old: is it still right?</Pill>}
+      </div>
+      {asked && (
+        <div className="row small">
+          <span>Remove this note?</span>
+          {/* The answer comes after this row is gone, so it is told through the promise. */}
+          <Button type="button" variant="danger" disabled={remove.isPending} onClick={() => void saved(remove.mutateAsync({ note: n.note_id, key: idempotencyKey() }).then(() => onNews("The next run does not get this note.")))}>Remove note</Button>
+          <Button type="button" onClick={() => setAsked(false)}>Keep it</Button>
+        </div>
+      )}
+      <ErrorNote error={change.error ?? remove.error} />
+    </>
+  );
+}
 
 /** The notes of a project on its page. */
 export function NotesPanel({ projectId }: { projectId: string }) {
   const q = useNotes(projectId);
-  const { add, change, remove } = useNoteActions(projectId);
-  const [adding, setAdding] = useState(false);
-  const [open, setOpen] = useState<{ id: string; what: "edit" | "remove" } | null>(null);
-  const [gone, setGone] = useState<"changed" | "removed" | null>(null);
+  const { add } = useNoteActions(projectId);
+  const place = `note/${projectId}`;
+  const [adding, setAdding] = useState(() => hasDraft(place));
+  const [news, setNews] = useState<News>(null);
   const { hash } = useLocation();
   const ready = !!q.data;
   useEffect(() => { if (ready && hash === "#notes") document.getElementById("notes")?.scrollIntoView?.(); }, [ready, hash]);
   if (!q.data) return q.error ? <ErrorNote error={q.error} /> : <Loading />;
   const { items, max_notes: most, max_characters: limit } = q.data;
-  const start = (next: typeof open) => { add.reset(); change.reset(); remove.reset(); setAdding(false); setOpen(next); };
-  const forget = (what: "changed" | "removed") => ({ onSuccess: () => { setOpen(null); setGone(what); } });
-  const active = (n: ProjectNote) => (change.isPending && change.variables.note === n.note_id ? change.variables.active : n.active);
   return (
     <div className="form">
       <div className="muted small">
@@ -87,48 +140,25 @@ export function NotesPanel({ projectId }: { projectId: string }) {
       {!items.length && <Empty>No notes yet. Write one here, or pin a comment in <Link to={`/threads/${encodeURIComponent(projectId)}`}>Threads</Link>.</Empty>}
       {items.length > 0 && (
         <ul className="note-list" aria-label="Notes for agents">
-          {items.map((n) => (
-            <li key={n.note_id} className={`note-item ${n.active ? "" : "note-item--off"}`}>
-              {open?.id === n.note_id && open.what === "edit" ? (
-                <NoteForm label="Save note" start={n} limit={limit} busy={change.isPending} error={change.error} onCancel={() => start(null)}
-                  onSave={(v) => change.mutate({ note: n.note_id, ...v, active: n.active, key: idempotencyKey() }, v.text === n.text && v.kind === n.kind ? { onSuccess: () => setOpen(null) } : forget("changed"))} />
-              ) : (
-                <>
-                  <Words n={n} />
-                  <div className="row small">
-                    <label className="check"><input type="checkbox" checked={active(n)} disabled={change.isPending}
-                      onChange={(e) => { start(null); change.mutate({ note: n.note_id, kind: n.kind, text: n.text, active: e.target.checked, key: idempotencyKey() }, e.target.checked ? undefined : forget("removed")); }} /><span>Agents get it</span></label>
-                    <button type="button" className="linklike" onClick={() => start({ id: n.note_id, what: "edit" })}>Edit</button>
-                    <button type="button" className="linklike" onClick={() => start({ id: n.note_id, what: "remove" })}>Remove</button>
-                    {n.active && daysSince(n.updated_at) >= OLD && <Pill tone="warn">old: is it still right?</Pill>}
-                  </div>
-                  {open?.id === n.note_id && open.what === "remove" && (
-                    <div className="row small">
-                      <span>Remove this note?</span>
-                      <Button type="button" variant="danger" disabled={remove.isPending} onClick={() => remove.mutate({ note: n.note_id, key: idempotencyKey() }, forget("removed"))}>Remove note</Button>
-                      <Button type="button" onClick={() => start(null)}>Keep it</Button>
-                    </div>
-                  )}
-                </>
-              )}
-            </li>
-          ))}
+          {items.map((n) => <li key={n.note_id} className={`note-item ${n.active ? "" : "note-item--off"}`}><NoteItem projectId={projectId} n={n} limit={limit} onNews={setNews} /></li>)}
         </ul>
       )}
-      {!open && <ErrorNote error={change.error} />}
-      <ErrorNote error={remove.error} />
-      {gone && (
+      {news && (
         <div className="note small" role="status">
-          {gone === "changed" ? "Changed. The next run gets the new words." : "The next run does not get this note."} An agent that goes on with its session may still remember the old words from
-          earlier. Every run tells it that only the notes on this list count.
+          {news} An agent that goes on with its session may still remember the old words from earlier. Every run tells it that only the notes on this list count.
         </div>
       )}
       {adding ? (
-        <NoteForm label="Add note" start={{ kind: "note", text: "" }} limit={limit} busy={add.isPending} error={add.error} full={full(items.length, most)}
-          onCancel={() => setAdding(false)} onSave={(v) => add.mutate({ ...v, key: idempotencyKey() }, { onSuccess: () => setAdding(false) })} />
+        <NoteForm label="Add note" start={{ kind: "note", text: "" }} place={place} limit={limit} busy={add.isPending} error={add.error} full={full(items.length, most)}
+          onCancel={() => { add.reset(); setAdding(false); }}
+          onSave={async (v) => {
+            const done = await saved(add.mutateAsync(v));
+            if (done) { setNews(null); setAdding(false); }
+            return done;
+          }} />
       ) : (
         <div className="row">
-          <Button type="button" disabled={items.length >= most} onClick={() => { start(null); setAdding(true); }}>Write a note</Button>
+          <Button type="button" disabled={items.length >= most} onClick={() => setAdding(true)}>Write a note</Button>
           <span className="muted small">{items.length} of {most} notes, each up to {limit} characters</span>
         </div>
       )}
@@ -153,24 +183,34 @@ export function RunNotes({ projectId, byHand }: { projectId: string; /** MAS doe
   );
 }
 
-/** The words that the Owner marked in this element, if any. */
-function marked(element: Element | null | undefined): string {
+/** The words that the Owner marked in this comment, if any. A triple click marks a paragraph and ends in the next
+ *  comment, so what is outside does not count. */
+function marked(comment: Element | null | undefined): string {
   const s = window.getSelection();
-  return s && !s.isCollapsed && element?.contains(s.anchorNode) && element.contains(s.focusNode) ? s.toString().trim() : "";
+  if (!comment || !s?.rangeCount || s.isCollapsed) return "";
+  const range = s.getRangeAt(0).cloneRange(), all = document.createRange();
+  if (!range.intersectsNode(comment)) return "";
+  all.selectNodeContents(comment);
+  if (range.compareBoundaryPoints(Range.START_TO_START, all) < 0) range.setStart(all.startContainer, all.startOffset);
+  if (range.compareBoundaryPoints(Range.END_TO_END, all) > 0) range.setEnd(all.endContainer, all.endOffset);
+  s.removeAllRanges();
+  s.addRange(range);
+  return s.toString().trim(); // with line breaks, unlike the text of the range
 }
 
 /** A comment that can be made a note. Only the words that the Owner saves are kept, with a link to the comment. */
 export function PinComment({ r, comment, children }: { r: ThreadRef; comment: Comment; children: React.ReactNode }) {
   const q = useNotes(r.project_id);
   const { add } = useNoteActions(r.project_id);
+  const place = `pin/${threadKey(r)}/${comment.n}`;
   /** What the form starts with; null while it is closed. */
-  const [start, setStart] = useState<{ text: string; part: "marked" | "start" | null } | null>(null);
+  const [start, setStart] = useState<{ text: string; part: "marked" | "start" | null } | null>(() => (hasDraft(place) ? { text: "", part: null } : null));
   if (!q.data) return children;
   const { items, max_notes: most, max_characters: limit } = q.data;
   const same = items.filter(({ source: s }) => s && s.comment === comment.n && s.thread_ref.log_id === r.log_id && s.thread_ref.thread_id === r.thread_id);
   const open = (button: HTMLElement) => {
     add.reset();
-    const words = marked(button.closest(".comment")), whole = comment.body.trim(), text = words || startOf(whole, limit);
+    const words = marked(button.closest(".comment")?.querySelector(".md")), whole = comment.body.trim(), text = words || startOf(whole, limit);
     setStart({ text, part: words ? "marked" : text === whole ? null : "start" });
   };
   return (
@@ -184,8 +224,12 @@ export function PinComment({ r, comment, children }: { r: ThreadRef; comment: Co
       {children}
       {start && (
         <div className="panel comment__note">
-          <NoteForm label="Pin note" start={{ kind: "decision", text: start.text }} limit={limit} busy={add.isPending} error={add.error} full={full(items.length, most)} onCancel={() => setStart(null)}
-            onSave={(v) => add.mutate({ ...v, source: { log_id: r.log_id, thread_id: r.thread_id, comment: comment.n }, key: idempotencyKey() }, { onSuccess: () => setStart(null) })}>
+          <NoteForm label="Pin note" start={{ kind: "decision", text: start.text }} place={place} limit={limit} busy={add.isPending} error={add.error} full={full(items.length, most)} onCancel={() => setStart(null)}
+            onSave={async (v) => {
+              const done = await saved(add.mutateAsync({ ...v, source: { log_id: r.log_id, thread_id: r.thread_id, comment: comment.n } }));
+              if (done) setStart(null);
+              return done;
+            }}>
             <div className="muted small">
               {start.part === "start" && "The comment is longer, so this is only its start. To take other words, cancel, mark them in the comment and press Pin again. "}
               Every run of every agent in this project gets these words from now on. The comment itself stays as it is.

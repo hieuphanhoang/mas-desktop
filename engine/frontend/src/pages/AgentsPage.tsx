@@ -9,6 +9,7 @@ import { callerLabel, runDuration } from "../lib/history";
 import { connectionName } from "../lib/connections";
 import { reasonText } from "../lib/reasons";
 import { byHand } from "../lib/wake";
+import { useDraft } from "../lib/draft";
 import { useTerminalReceipt } from "../lib/terminalReceipt";
 import { Markdown } from "../lib/markdown";
 import type { AgentStatus, AgentView, Delivery, ResumeWindowReceipt, ThreadRef, ThreadSummary } from "../api/types";
@@ -370,7 +371,7 @@ function Drawer({ projectId, a, run, onClose, workingFolder }: { projectId: stri
   const names = useMemo(() => new Map((team.data?.items ?? []).map((x) => [x.config.id, x.config.name])), [team.data]);
   const logs = useLogs(projectId);
   const [tab, setTab] = useState<"history" | "call" | "chat" | "output">(run ? "output" : "history");
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(`chat/${projectId}/${a.config.id}`);
   const [threadRef, setThreadRef] = useState<ThreadRef | null>(null);
   const [logId, setLogId] = useState<string>("");
   const [runId, setRunId] = useState<string | null>(run);
@@ -385,9 +386,10 @@ function Drawer({ projectId, a, run, onClose, workingFolder }: { projectId: stri
   const sendChat = (e: React.FormEvent) => {
     e.preventDefault();
     const body = threadRef ? { text, thread_ref: threadRef } : { text, log_id: effectiveLog };
-    act.message.mutate({ agent: a.config.id, body, key: idempotencyKey() }, {
-      onSuccess: (d) => { setText(""); if (d.thread_ref && !threadRef) setThreadRef(d.thread_ref); },
-    });
+    act.message.mutateAsync({ agent: a.config.id, body, key: idempotencyKey() }).then(
+      (d) => { setText(""); if (d.thread_ref && !threadRef) setThreadRef(d.thread_ref); },
+      () => undefined, // shown below the text
+    );
   };
 
   return (
@@ -502,8 +504,8 @@ function CallForm({ projectId, a, onSent }: { projectId: string; a: AgentView; o
   const [logId, setLogId] = useState(a.config.log_ids[0] ?? "");
   const index = useLogIndex(projectId, member ? logId : undefined, "open");
   const [threadId, setThreadId] = useState("");
-  const [brief, setBrief] = useState("");
-  const [note, setNote] = useState("");
+  const [brief, setBrief] = useDraft(`brief/${projectId}/${a.config.id}`);
+  const [note, setNote] = useDraft(`call/${projectId}/${a.config.id}`);
   const threads = (index.data?.items ?? []) as { thread_ref: ThreadRef; title: string | null; owes_reply: string | null }[];
   const owed = threads.filter((t) => (t.owes_reply ?? "").split(",").map((s) => s.trim()).includes(a.config.name));
   const others = threads.filter((t) => !owed.includes(t));
@@ -513,7 +515,7 @@ function CallForm({ projectId, a, onSent }: { projectId: string; a: AgentView; o
     const body = member
       ? { thread_ref: { project_id: projectId, log_id: logId, thread_id: threadId }, note }
       : { brief: textToPathRefs(brief, a.config.cwd_folder_id)[0], note };
-    act.call.mutate({ agent: a.config.id, body, key: idempotencyKey() }, { onSuccess: onSent });
+    act.call.mutateAsync({ agent: a.config.id, body, key: idempotencyKey() }).then(() => { setBrief(""); setNote(""); onSent(); }, () => undefined);
   };
 
   return (

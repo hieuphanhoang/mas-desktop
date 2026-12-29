@@ -873,6 +873,7 @@ class ChangedProjectNote(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    updated_at: Timestamp
     kind: NoteKind
     text: NoteText
     active: bool

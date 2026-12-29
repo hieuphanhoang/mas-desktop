@@ -95,12 +95,20 @@ test("write, change, switch off and remove a note", async () => {
   fireEvent.change(form.getByRole("textbox"), { target: { value: "Run npm test and paste its end. " } });
   fireEvent.click(form.getByRole("button", { name: "Save note" }));
   expect(await screen.findByText(/An agent that goes on with its session may still remember the old words/)).toHaveTextContent("Changed. The next run gets the new words.");
-  expect(sent(`PUT ${NOTES}/n1`)).toEqual([{ kind: "testing", text: "Run npm test and paste its end.", active: true }]);
+  expect(sent(`PUT ${NOTES}/n1`)).toEqual([{ kind: "testing", text: "Run npm test and paste its end.", active: true, updated_at: old }]);
   expect(await screen.findByText("Changed today")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Agents get it" }));
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "Agents get it" })).not.toBeChecked());
-  expect(sent(`PUT ${NOTES}/n1`)[1]).toEqual({ kind: "testing", text: "Run npm test and paste its end.", active: false });
+  expect(sent(`PUT ${NOTES}/n1`)[1]).toMatchObject({ kind: "testing", text: "Run npm test and paste its end.", active: false });
+  expect(await screen.findByText(/^The next run does not get this note\./)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Run npm test. Paste its end." } });
+  click("Save note");
+  expect(await screen.findByText(/^Changed\. Agents get this note when you switch it on\./)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Agents get it" }));
+  await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument()); // it is given again, so nothing to know
+  expect(screen.getByRole("checkbox", { name: "Agents get it" })).toBeChecked();
 
   click("Write a note");
   const add = within(screen.getByRole("form", { name: "Add note" }));
@@ -114,9 +122,79 @@ test("write, change, switch off and remove a note", async () => {
   click("Keep it");
   fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
   click("Remove note");
-  await waitFor(() => expect(screen.queryByText(/paste its end/)).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByText(/Paste its end/)).not.toBeInTheDocument());
   expect(sent(`DELETE ${NOTES}/n1`)).toHaveLength(1);
-  expect(screen.getByRole("status")).toHaveTextContent("The next run does not get this note.");
+  expect(await screen.findByRole("status")).toHaveTextContent("The next run does not get this note.");
+});
+
+test("a change in another window is not overwritten without a word", async () => {
+  const first = note("n1", "Use SQLite.");
+  let now = first;
+  const { sent } = open("/projects/p", [first], {
+    [`GET ${NOTES}`]: () => ({ items: [now], max_notes: 12, max_characters: 600 }),
+    [`PUT ${NOTES}/n1`]: (_u, init) => (JSON.parse(String(init!.body)).updated_at === now.updated_at ? now : fail(409, "revision_conflict", "This note has other words by now.")),
+  });
+  await list();
+  now = { ...first, text: "Use Postgres.", updated_at: new Date(Date.now() + 1000).toISOString() };
+  fireEvent.click(screen.getByRole("checkbox", { name: "Agents get it" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("This note has other words by now.");
+  expect(await screen.findByText("Use Postgres.")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Agents get it" })).toBeChecked();
+
+  click("Edit");
+  now = { ...now, text: "Use MySQL.", updated_at: new Date(Date.now() + 2000).toISOString() };
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Use DuckDB." } });
+  click("Save note");
+  expect(await screen.findByText(/It now says:/)).toHaveTextContent("This note was changed in the meantime. It now says: Use MySQL.");
+  expect(screen.getByRole("textbox")).toHaveValue("Use DuckDB.");
+  click("Save note");
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Save note" })).not.toBeInTheDocument());
+  expect(sent(`PUT ${NOTES}/n1`)[2]).toMatchObject({ text: "Use DuckDB.", updated_at: now.updated_at });
+});
+
+test("text that is being written stays, whatever else is pressed", async () => {
+  open("/projects/p", [note("n1", "One."), note("n2", "Two.", { source: { thread_ref: ref, comment: 2, name: "Alpha", time: "29-12 09:10" } })]);
+  await list();
+  click("Write a note");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "A long text." } });
+  fireEvent.click(screen.getAllByRole("checkbox", { name: "Agents get it" })[0]);
+  await waitFor(() => expect(screen.getAllByRole("checkbox", { name: "Agents get it" })[0]).not.toBeChecked());
+  fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+  fireEvent.change(within(screen.getByRole("form", { name: "Save note" })).getByRole("textbox"), { target: { value: "One and a half." } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+  click("Keep it");
+  fireEvent.click(screen.getByRole("link", { name: "AGENT-004" })); // the source of the other note
+  await screen.findByRole("heading", { name: /AGENT-004 Storage/ });
+  cleanup();
+  open("/projects/p", [note("n1", "One."), note("n2", "Two.")]);
+  await list();
+  expect(screen.getAllByRole("textbox").map((x) => (x as HTMLTextAreaElement).value)).toEqual(["One and a half.", "A long text."]);
+  for (const name of ["Save note", "Add note"]) fireEvent.click(within(screen.getByRole("form", { name })).getByRole("button", { name: "Cancel" }));
+  cleanup();
+  open("/projects/p", [note("n1", "One.")]);
+  await list();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+});
+
+test("a note whose answer got lost is not saved twice", async () => {
+  let lost = true;
+  const seen: (string | null)[] = [];
+  open("/projects/p", [], {
+    [`POST ${NOTES}`]: (_u, init) => {
+      seen.push(new Headers(init!.headers).get("Idempotency-Key"));
+      if (lost) throw new TypeError("connection lost");
+      return reply(201, note("n9", "Once."));
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Write a note" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Once." } });
+  click("Add note");
+  expect(await screen.findByRole("alert")).toHaveTextContent("connection lost");
+  lost = false;
+  click("Add note");
+  await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
+  expect(seen).toHaveLength(2);
+  expect(seen[0]).toBe(seen[1]);
 });
 
 test("a full list says so, and a refused note stays in the form", async () => {
@@ -166,6 +244,15 @@ test("a comment is pinned with its place, and the thread says that it is", async
   window.getSelection()!.addRange(range);
   click("Pin comment 2 by Alpha");
   expect(text()).toBe("keep SQLite");
+  click("Cancel");
+  // A triple click marks a paragraph and ends at the start of the next comment.
+  range.setStart(words.firstChild!, 0);
+  range.setEnd(document.getElementById("comment-3")!, 0);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  click("Pin comment 2 by Alpha");
+  expect(text()).toBe("We keep SQLite.");
+  expect(window.getSelection()!.toString()).toBe("We keep SQLite.");
 });
 
 test("a note leads back to its comment", async () => {
@@ -188,6 +275,45 @@ test("a request shows the notes that go with it, and its words stay as they are"
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Add a column.\n\n  Keep this." } });
   click("Send to Alpha");
   await waitFor(() => expect(sent(SEND)).toEqual([{ text: "Add a column.\n\n  Keep this.", log_id: "main" }]));
+});
+
+test("a request that is being written is still there after a look at the notes", async () => {
+  const SEND = "POST /api/v1/projects/p/agents/alpha/message";
+  const keys: (string | null)[] = [];
+  const over: Record<string, Handler> = { [SEND]: (_u, init) => { keys.push(new Headers(init!.headers).get("Idempotency-Key")); throw new TypeError("connection lost"); } };
+  open("/inbox?to=p", [note("n1", "We keep SQLite.")], over);
+  fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Add a column." } });
+  fireEvent.click(screen.getByRole("link", { name: "Change them" }));
+  await list();
+  cleanup();
+  open("/inbox?to=p", [], over);
+  expect(await screen.findByRole("textbox")).toHaveValue("Add a column.");
+  click("Send to Alpha");
+  expect(await screen.findByText(/No answer arrived/)).toBeInTheDocument();
+  cleanup();
+  open("/inbox?to=p", [], over); // the same words again keep their key, other words get a new one
+  await screen.findByRole("textbox");
+  click("Send to Alpha");
+  await waitFor(() => expect(keys).toHaveLength(2));
+  expect(keys[1]).toBe(keys[0]);
+  cleanup();
+  open("/inbox?to=p", [], over);
+  fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Add two columns." } });
+  click("Send to Alpha");
+  await waitFor(() => expect(keys).toHaveLength(3));
+  expect(keys[2]).not.toBe(keys[0]);
+  cleanup();
+  open("/agents/p?agent=alpha");
+  for (const [tab, label] of [["chat", "Message to Alpha"], ["call", "Note (one sentence, optional)"]] as const) {
+    fireEvent.click(await screen.findByRole("button", { name: tab }));
+    fireEvent.change(screen.getByLabelText(label), { target: { value: `Text of ${tab}` } });
+  }
+  cleanup();
+  open("/agents/p?agent=alpha");
+  for (const [tab, label] of [["chat", "Message to Alpha"], ["call", "Note (one sentence, optional)"]] as const) {
+    fireEvent.click(await screen.findByRole("button", { name: tab }));
+    expect(screen.getByLabelText(label)).toHaveValue(`Text of ${tab}`);
+  }
 });
 
 test("without notes a request says so, and a relayed agent needs them by hand", async () => {

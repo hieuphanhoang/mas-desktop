@@ -936,7 +936,9 @@ export interface paths {
          * Change a note or switch it off
          * @description Counts from the next run on. A session that goes on may still remember the
          *     old words; every run is told that only the notes it gets count. updated_at
-         *     changes with the text and the kind, so it says how old the words are.
+         *     changes with the text and the kind, so it says how old the words are. Send
+         *     the one that the Owner saw: 409 revision_conflict when the words are others
+         *     by now.
          */
         put: operations["changeProjectNote"];
         post?: never;
@@ -2365,6 +2367,7 @@ export interface components {
             } | null;
         };
         ChangedProjectNote: {
+            updated_at: components["schemas"]["Timestamp"];
             kind: components["schemas"]["NoteKind"];
             text: components["schemas"]["NoteText"];
             active: boolean;

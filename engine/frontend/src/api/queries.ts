@@ -1,4 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useRef } from "react";
+import { outcome } from "../lib/quickTask";
 import { API_BASE, del, get, idempotencyKey, post, put } from "./client";
 import type {
   AgentList,
@@ -372,9 +374,20 @@ export function useNoteActions(id: string) {
   const qc = useQueryClient();
   const onSettled = () => qc.invalidateQueries({ queryKey: keys.notes(id) });
   const one = (note: string) => `${p(id)}/notes/${enc(note)}`;
+  /** The note without a verdict yet: the same words again keep their key, so it is not saved twice. */
+  const attempt = useRef<{ sent: string; key: string } | null>(null);
   return {
-    add: useMutation({ mutationFn: async ({ key, ...body }: { kind: NoteKind; text: string; source?: { log_id: string; thread_id: string; comment: number }; key: string }) => (await post<ProjectNote>(`${p(id)}/notes`, body, { idempotencyKey: key })).data, onSettled }),
-    change: useMutation({ mutationFn: async ({ key, note, ...body }: { note: string; kind: NoteKind; text: string; active: boolean; key: string }) => (await put<ProjectNote>(one(note), body, { idempotencyKey: key })).data, onSettled }),
+    add: useMutation({
+      mutationFn: async (body: { kind: NoteKind; text: string; source?: { log_id: string; thread_id: string; comment: number } }) => {
+        const sent = JSON.stringify(body);
+        if (attempt.current?.sent !== sent) attempt.current = { sent, key: idempotencyKey() };
+        return (await post<ProjectNote>(`${p(id)}/notes`, body, { idempotencyKey: attempt.current.key })).data;
+      },
+      onSuccess: () => { attempt.current = null; },
+      onError: (e) => { if (outcome(e) !== "unanswered") attempt.current = null; },
+      onSettled,
+    }),
+    change: useMutation({ mutationFn: async ({ key, note, ...body }: { note: string; kind: NoteKind; text: string; active: boolean; updated_at: string; key: string }) => (await put<ProjectNote>(one(note), body, { idempotencyKey: key })).data, onSettled }),
     remove: useMutation({ mutationFn: async (v: { note: string; key: string }) => (await del(one(v.note), { idempotencyKey: v.key })).data, onSettled }),
   };
 }

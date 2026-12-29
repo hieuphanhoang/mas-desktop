@@ -1,11 +1,11 @@
 // The lead of a project: who gets the Owner's requests, and the box that writes to it.
-import { useState } from "react";
 import { Link } from "react-router-dom";
 import { idempotencyKey } from "../api/client";
 import { useAgentAction, useAgents, useChooseLead, useDelivery, useLead, useProject } from "../api/queries";
 import { canLead, outcome } from "../lib/quickTask";
 import { reasonText } from "../lib/reasons";
 import { byHand, wakeBlock } from "../lib/wake";
+import { useDraft } from "../lib/draft";
 import type { AgentView } from "../api/types";
 import { DeliveryState } from "../pages/AgentsPage";
 import { RunNotes } from "./Notes";
@@ -55,8 +55,10 @@ export function LeadRequest({ projectId, start = "" }: { projectId: string; star
   const agents = useAgents(projectId);
   const project = useProject(projectId);
   const message = useAgentAction(projectId).message;
-  const [text, setText] = useState(start);
-  const [key, setKey] = useState(() => idempotencyKey());
+  // Both are kept while the Owner looks at the notes or a thread. With its key, a request that got no answer is never written twice.
+  const place = `lead/${projectId}/${start}`;
+  const [text, setText] = useDraft(place, start);
+  const [key, setKey] = useDraft(`${place}/key`);
   const sent = useDelivery(projectId, message.data?.delivery_id);
   const a = agents.data?.items.find((x) => x.config.id === lead.data?.agent_id);
   // No answer from the engine: only the identical request with the same key is safe.
@@ -72,17 +74,19 @@ export function LeadRequest({ projectId, start = "" }: { projectId: string; star
   const send = (e: React.FormEvent) => {
     e.preventDefault();
     if (block || doubt === "uncertain" || !text.trim()) return;
-    message.mutate({ agent: a.config.id, body: { text, log_id: a.config.log_ids[0] }, key }, {
-      onSuccess: () => { setText(""); setKey(idempotencyKey()); },
-      onError: (error) => { if (outcome(error) === "rejected") setKey(idempotencyKey()); },
-    });
+    const mine = key || idempotencyKey();
+    setKey(mine);
+    message.mutateAsync({ agent: a.config.id, body: { text, log_id: a.config.log_ids[0] }, key: mine }).then(
+      () => { setText(""); setKey(""); },
+      (error) => { if (outcome(error) === "rejected") setKey(""); },
+    );
   };
   const d = sent.data ?? message.data;
   return (
     <form className="form" onSubmit={send} aria-label="Request to the lead">
       <div>To: <strong>{a.config.name}</strong> <span className="muted">(lead of {project.data?.config.project.name ?? projectId}{lead.data?.chosen ? "" : ", first member with a log"})</span></div>
       <label className="field"><span>Your request (written into a new thread exactly as it is)</span>
-        <textarea name="lead-request" rows={5} maxLength={65536} required value={text} disabled={message.isPending || doubt === "unanswered" || doubt === "uncertain"} onChange={(e) => setText(e.target.value)} />
+        <textarea name="lead-request" rows={5} maxLength={65536} required value={text} disabled={message.isPending || doubt === "unanswered" || doubt === "uncertain"} onChange={(e) => { setText(e.target.value); setKey(""); }} />
       </label>
       <RunNotes projectId={projectId} byHand={byHand(a.config)} />
       {block ? <div className="note note--warn small">{a.config.name} cannot get a request now: {block}.</div> : later && <div className="note small">{later}</div>}
