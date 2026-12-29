@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mas_backend import usage
+from mas_backend import connection_checks, usage
 from mas_backend.adapters import Adapter, Outcome, Request, Turn
 from mas_backend.common import stamp, utcnow
 from mas_backend.connections import sign_in
@@ -178,7 +178,7 @@ def test_runs_of_one_codex_session_and_its_chat_are_counted_once(real_runtime, t
     assert (items[config["agents"][1]["model"]]["runs"], items[config["agents"][1]["model"]]["input_tokens"]) == (3, 3000)
 
 
-def test_the_model_that_the_cli_names_and_the_limits_of_the_plan(real_runtime):  # noqa: F811
+def test_the_model_that_the_cli_names_and_the_limits_of_the_plan(real_runtime, monkeypatch):  # noqa: F811
     client, app, config, _ = real_runtime
     run = app.state.store.get("run", finished(client, call(client, agent="fable"))["run_id"])
     assert run["model"] == "fake-model-1" and run["usage"] == SAME and run["effort"] == config["agents"][0].get("effort")
@@ -189,9 +189,13 @@ def test_the_model_that_the_cli_names_and_the_limits_of_the_plan(real_runtime): 
     saved["windows"]["five_hour"]["resets_at"] = stamp(utcnow() - timedelta(minutes=1))
     app.state.store.put("quota", "claude", saved)
     assert [window["name"] for window in report(client)["quotas"][0]["windows"]] == ["seven_day"]
-    # The next sign-in may be another account.
+    # The next sign-in may be another account. No window opens for this.
+    opened = []
+    monkeypatch.setattr(connection_checks, "WINDOWS", True)
+    app.state.connection_checks.launcher = lambda *arguments: opened.append(arguments)
     assert mutate(client, "POST", "/connections/codex/sign-in").status_code == 202 and report(client)["quotas"]
     assert mutate(client, "POST", "/connections/claude/sign-in").status_code == 202 and report(client)["quotas"] == []
+    assert len(opened) == 2
 
 
 def test_of_each_limit_the_newest_word_counts(store):
