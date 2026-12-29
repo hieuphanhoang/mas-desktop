@@ -103,8 +103,10 @@ export const useConnections = () =>
 const connection = (id: string) => `/connections/${enc(id)}`;
 
 /** For a sign-in the engine asks the CLI itself, which takes a second or two. */
-export const useConnectionStatus = (id: string) =>
-  useQuery({ queryKey: keys.connectionStatus(id), queryFn: async () => (await get<ConnectionStatus>(`${connection(id)}/status`)).data, staleTime: 60_000 });
+const statusOf = (id: string) =>
+  ({ queryKey: keys.connectionStatus(id), queryFn: async () => (await get<ConnectionStatus>(`${connection(id)}/status`)).data, staleTime: 60_000 });
+export const useConnectionStatus = (id: string) => useQuery(statusOf(id));
+export const useConnectionStatuses = (ids: string[]) => useQueries({ queries: ids.map(statusOf) });
 
 /** What runs and answers used. It grows while agents work, so an open page asks again. */
 export const useUsage = (period: UsagePeriod) =>

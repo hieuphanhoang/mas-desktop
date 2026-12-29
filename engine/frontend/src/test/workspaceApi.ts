@@ -85,8 +85,8 @@ export class ChatService {
     connection({ connection_id: "agy", name: "agy", harness: "agy", chat: false }),
   ];
   models: Record<string, ModelOption[]> = {
-    claude: [{ model: "opus", label: "Opus", efforts: ["low", "high"] }, { model: "haiku", label: "Haiku", efforts: [] }],
-    work: [{ model: "gpt-6", label: "GPT-6", efforts: [] }],
+    claude: [{ model: "opus", label: "Opus", efforts: ["low", "high"], description: "For complex work" }, { model: "haiku", label: "Haiku", efforts: [], description: "Fast, for simple tasks" }],
+    work: [{ model: "gpt-6", label: "GPT-6", efforts: [], description: null }],
   };
   instructions = "You answer questions about the files of one folder. You cannot change them.";
   chats: Chat[] = [];

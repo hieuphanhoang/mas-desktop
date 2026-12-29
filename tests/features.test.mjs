@@ -1,6 +1,7 @@
 // The release checks of version 0.2.0 in the real app, with simulated agents.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { describe } from "node:test";
 import { it, startRun, team, until } from "./app.mjs";
@@ -180,6 +181,70 @@ describe("version 0.2.0", { concurrency: 4 }, () => {
     await one.page.getByText("No project notes go with it.").waitFor();
     assert.equal(await one.page.getByText("SQLite").count(), 0);
     await settled(one, duo.url);
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+  });
+
+  it("a review without a fitting connection is explained, and nothing is started or sent", async ({ folder, app }) => {
+    const asked = []; // what a provider would get
+    const provider = http.createServer((request, response) => { asked.push(`${request.method} ${request.url}`); response.end('{"data": []}'); });
+    await new Promise((ready) => provider.listen(0, "127.0.0.1", ready));
+    try {
+      const root = path.join(folder, "project");
+      fs.mkdirSync(path.join(root, "src"), { recursive: true });
+      // The real adapters, but no program of a provider is installed. The only other connection serves opencode agents.
+      const one = await app({ MAS_DESKTOP_ENGINE_ARGS: '["--real-adapters"]', MAS_PATH_ONLY: "1", PATH: `${process.env.SystemRoot}\\System32` }).start();
+      const own = { name: "Lab server", provider: "openai_compatible", base_url: `http://127.0.0.1:${provider.address().port}/v1`, key: null };
+      assert.equal((await one.api("POST", "/connections", own)).status, 201);
+      await visit(one, "Projects");
+      await one.page.getByRole("link", { name: "+ Quick Task" }).click();
+      await one.page.getByLabel("Root folder").fill(root);
+      await one.page.getByRole("button", { name: "Inspect folder" }).click();
+      await one.page.getByRole("group", { name: "Presets" }).getByRole("button", { name: /^Builder \+ Reviewer/ }).click();
+      await one.page.getByLabel(/^Message to/).fill("Review the driver, read-only. The secret word is heron.");
+      const reviewer = one.page.getByRole("group", { name: "Agent reviewer" });
+      await reviewer.getByLabel("Harness").selectOption("codex");
+      await reviewer.getByRole("button", { name: "Recommend" }).click();
+      const answer = reviewer.getByRole("group", { name: "Recommendation for Reviewer" });
+      await answer.getByText("No connection fits.").waitFor();
+      assert.deepEqual(await answer.getByRole("listitem").allInnerTexts(), [
+        "ChatGPT subscription (Codex) is not installed on this computer.", "Lab server works only with agents of the type opencode."]);
+      assert.equal(await answer.getByLabel("Kind of work").inputValue(), "review");
+      assert.equal(await answer.getByRole("button", { name: "Use it" }).count(), 0);
+      assert.deepEqual((await one.api("GET", "/projects")).body.items, []); // no project, so no request and no run
+      assert.deepEqual(asked, []);
+      assert.ok(!fs.readdirSync(one.data, { recursive: true, withFileTypes: true })
+        .some((e) => e.isFile() && e.name.endsWith(".log") && fs.readFileSync(path.join(e.parentPath, e.name), "utf8").includes("heron")));
+      one.command("close");
+      assert.equal(await one.ended(), 0);
+    } finally {
+      provider.close();
+    }
+  });
+
+  it("a recommended model is used when the owner takes it", async ({ folder, app }) => {
+    const one = await app().start();
+    const root = path.join(folder, "project");
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    await visit(one, "Projects");
+    await one.page.getByRole("link", { name: "+ Quick Task" }).click();
+    await one.page.getByLabel("Root folder").fill(root);
+    await one.page.getByRole("button", { name: "Inspect folder" }).click();
+    await one.page.getByRole("group", { name: "Presets" }).getByRole("button", { name: /^Builder \+ Reviewer/ }).click();
+    await one.page.getByLabel(/^Message to/).fill("Fix a typo in the text of the help page.");
+    await one.page.getByText('You could use the team "Solo"').waitFor();
+    const builder = one.page.getByRole("group", { name: "Agent builder" }), before = await builder.getByLabel("Model").inputValue();
+    await builder.getByRole("button", { name: "Recommend" }).click();
+    const answer = builder.getByRole("group", { name: "Recommendation for Builder" });
+    await answer.getByText('Claude Code says about this model: "Fast, for simple tasks"').waitFor();
+    assert.equal(await builder.getByLabel("Model").inputValue(), before);
+    await answer.getByRole("button", { name: "Use it" }).click();
+    assert.equal(await builder.getByLabel("Model").inputValue(), "simulated-small");
+    await one.page.getByRole("button", { name: "Register and preview" }).click();
+    await one.page.getByRole("button", { name: "Apply these files" }).waitFor();
+    const [project] = (await one.api("GET", "/projects")).body.items;
+    const { config } = (await one.api("GET", `/projects/${project.project_id}`)).body;
+    assert.deepEqual(config.agents.map((a) => [a.id, a.model === "simulated-small"]), [["builder", true], ["reviewer", false]]); // the reviewer stays as it was
     one.command("close");
     assert.equal(await one.ended(), 0);
   });

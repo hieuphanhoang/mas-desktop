@@ -37,6 +37,10 @@ only what this run used. `GET /usage` sums runs and chat answers up for today or
 `null`, never 0 and never an estimate. Runs from before have no counts. When a chat is deleted, only its counts stay,
 for eight days.
 
+*Models.* `GET /connections/{connection_id}/models` also returns the `description` that Claude Code and Codex give their
+models, with the recommended one first. The pages recommend a model from that by rules of their own; there is no request
+for it, and the text of a task is not sent anywhere.
+
 *Acceptance.* `GET` and `PUT .../threads/{thread_id}/acceptance`: the Owner's own decision about a result, apart
 from everything that agents write. It covers the comments that were there; a later comment makes it outdated.
 

@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useChatConnections, useModels, type Chat } from "../../../api/chats";
 import { billing } from "../../../lib/connections";
+import { workOf } from "../../../lib/recommend";
+import { Recommend } from "../../Recommend";
 import { Button, ErrorNote } from "../../ui";
 import { takeFocus, useChatView } from "./chatState";
 
@@ -12,10 +14,12 @@ const OTHER = " other"; // no model name starts with a space
 
 /** Chooses what answers: the connection first, because it decides who pays and who gets the text. For a chat with
  *  messages another connection also gets those, so that is said before it is saved. */
-export function ChatSettings({ chat, about, action, busy, error, onSave, onCancel }: {
+export function ChatSettings({ chat, about, question, action, busy, error, onSave, onCancel }: {
   /** The chat to change; without one these are the choices for a new chat. */
   chat?: Chat;
   about?: ReactNode;
+  /** The question of a new chat, which a recommendation can go by. It is there again when the chat starts. */
+  question?: { text: string; onChange: (text: string) => void };
   action: string;
   busy: boolean;
   error: unknown;
@@ -99,6 +103,15 @@ export function ChatSettings({ chat, about, action, busy, error, onSave, onCance
             </label>
           )}
         </div>
+      )}
+      {connection && question && (
+        <Recommend guess={workOf(question.text)} connections={list} now={{ connection: id, model, effort }}
+          note={connection.kind === "api_key" && !reads ? "It sees only what you send, because you do not let it read files." : null}
+          onUse={(c) => { pick(c.connection); setNamed({ for: c.connection, model: c.model, effort: c.effort }); }}>
+          <label className="field"><span>What do you want to ask? (optional)</span>
+            <textarea rows={3} value={question.text} onChange={(e) => question.onChange(e.target.value)} />
+          </label>
+        </Recommend>
       )}
       {wrong && <p className="note note--warn" role="alert">A model name has no spaces and does not start with a hyphen.</p>}
       {models.isError && <p className="small muted">MAS could not get the list of models. Type the name of one.</p>}

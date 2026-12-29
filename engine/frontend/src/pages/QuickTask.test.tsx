@@ -506,3 +506,102 @@ test("the projects list links to Quick Task", async () => {
   expect(screen.getByRole("link", { name: "+ Quick Task" })).toHaveAttribute("href", "/projects/quick");
   await screen.findByText(/No project registered yet/);
 });
+
+// ---- the recommendation ----------------------------------------------------------------------
+
+const OPTIONS = [
+  { model: "large", label: "Large", efforts: ["low", "medium", "high"], description: "For complex work" },
+  { model: "small", label: "Small", efforts: ["low", "medium"], description: "Fast, for simple tasks" },
+];
+/** The states of the sign-ins; without one it is ready. Each of them offers the same models. */
+const signIns = (states: Record<string, string> = {}): Record<string, Handler> => Object.fromEntries(["claude", "codex", "agy", "opencode"].flatMap((id): [string, Handler][] => [
+  [`GET /api/v1/connections/${id}/status`, () => ({ connection_id: id, state: states[id] ?? "ready", version: "1", account: null, detail: "", checked_at: "2026-12-29T00:00:00Z" })],
+  [`GET /api/v1/connections/${id}/models`, () => ({ items: OPTIONS })],
+]));
+
+test("release check: a read-only review with only an unfit connection is explained, and nothing is started or sent", async () => {
+  const task = "Review the uart driver. Do not change any file.";
+  const calls = open({
+    "GET /api/v1/connections": () => connections({ connection_id: "work", name: "Work key" }),
+    "GET /api/v1/connections/work/status": () => ({ connection_id: "work", state: "ready", version: null, account: null, detail: "", checked_at: "2026-12-29T00:00:00Z" }),
+    ...signIns({ claude: "sign_in_needed", codex: "not_installed", agy: "unsupported", opencode: "sign_in_needed" }),
+  });
+  await inspect();
+  click(/^Builder \+ Reviewer/);
+  type(/^Message to/, task);
+  fireEvent.click(card("reviewer").getByRole("button", { name: "Recommend" }));
+  const box = within(screen.getByRole("group", { name: "Recommendation for Reviewer" }));
+  expect(await box.findByText("No connection fits.")).toBeInTheDocument();
+  expect(box.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "ChatGPT subscription (Codex) is not installed on this computer.", "Work key (API key) works only with agents of the type claude or opencode.",
+  ]);
+  expect(box.getByLabelText("Kind of work")).toHaveValue("review");
+  expect(box.queryByRole("button", { name: "Use it" })).toBeNull();
+  const sent = vi.mocked(fetch).mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${url} ${init?.body ?? ""}`);
+  expect(sent.filter((s) => !s.startsWith("GET"))).toEqual([expect.stringContaining("inspect-folder")]);
+  expect(sent.join()).not.toContain("uart");
+  expect(sent.join()).not.toMatch(/work\/(models|test)/); // no request goes to the provider of the key
+  expect(calls("GET /api/v1/connections/codex/models")).toHaveLength(0);
+  expect(card("reviewer").getByLabelText("Model")).toHaveValue("codex-model");
+});
+
+test("a recommendation says what, why and who pays; it is used only when the owner takes it", async () => {
+  const calls = open(signIns());
+  await inspect();
+  click(/^Builder \+ Reviewer/);
+  fireEvent.click(card("reviewer").getByRole("button", { name: "Recommend" }));
+  const review = within(screen.getByRole("group", { name: "Recommendation for Reviewer" }));
+  expect(await review.findByText("Large")).toBeInTheDocument();
+  expect(review.getByText("high")).toBeInTheDocument();
+  expect(review.getByText("ChatGPT subscription (Codex): Subscription")).toBeInTheDocument();
+  expect(review.getByText(/A review needs care.*Codex lists this model first: "For complex work"\. Reviewer may still change what it owns/)).toBeInTheDocument();
+  type(/^Message to/, "Fix a typo in the README"); // the reviewer still reviews; only the builder changes something
+  fireEvent.click(card("builder").getByRole("button", { name: "Recommend" }));
+  const small = within(screen.getByRole("group", { name: "Recommendation for Builder" }));
+  expect(await small.findByText("Small")).toBeInTheDocument();
+  expect(review.getByText("Large")).toBeInTheDocument();
+  expect(card("builder").getByLabelText("Model")).toHaveValue("claude-model");
+  fireEvent.click(small.getByRole("button", { name: "Use it" }));
+  expect(card("builder").getByLabelText("Model")).toHaveValue("small");
+  expect(card("builder").getByLabelText("Effort")).toHaveValue("low");
+  expect(card("reviewer").getByLabelText("Model")).toHaveValue("codex-model");
+  expect(screen.queryByRole("group", { name: "Recommendation for Builder" })).toBeNull();
+  expect(calls("GET /api/v1/connections/agy/status")).toHaveLength(0); // the chosen one is ready, so no other program is asked
+  fireEvent.click(card("builder").getByRole("button", { name: "Recommend" }));
+  const again = within(screen.getByRole("group", { name: "Recommendation for Builder" }));
+  expect(await again.findByText("You have chosen this already.")).toBeInTheDocument();
+  fireEvent.change(again.getByLabelText("Kind of work"), { target: { value: "fault" } });
+  expect(again.getByText("Large")).toBeInTheDocument();
+});
+
+test("a state that cannot be read ends the search, and an effort is not lost with a model that stays", async () => {
+  const gone = () => fail(500, "internal_error", "Broken");
+  const calls = open({ ...signIns({ codex: "not_installed" }), "GET /api/v1/connections/claude/status": gone, "GET /api/v1/connections/agy/models": gone });
+  await inspect();
+  click(/^Solo/);
+  fireEvent.click(card("builder").getByRole("button", { name: "Recommend" }));
+  const box = within(screen.getByRole("group", { name: "Recommendation for Builder" }));
+  expect(await box.findByText("No connection fits.")).toBeInTheDocument();
+  expect(box.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Claude subscription did not say whether it is ready.", "Google subscription (agy) is ready, for an agent of the type agy."]);
+  const asked = calls("GET /api/v1/connections/claude/status").length;
+  await new Promise((later) => setTimeout(later, 60));
+  expect(calls("GET /api/v1/connections/claude/status")).toHaveLength(asked);
+  fireEvent.change(card("builder").getByLabelText("Harness"), { target: { value: "agy" } });
+  type("Effort", "high");
+  expect(await box.findByText(/MAS could not get the list of models, so your model stays/)).toBeInTheDocument();
+  expect(box.getByText("You have chosen this already.")).toBeInTheDocument();
+  expect(box.queryByRole("button", { name: "Use it" })).toBeNull();
+});
+
+test("the task says what size of team it needs, and the team stays until the owner changes it", async () => {
+  open(signIns());
+  await inspect();
+  click(/^Builder \+ Reviewer/);
+  type(/^Message to/, "Fix a typo in the README");
+  expect(screen.getByText(/one agent is enough for it\. You could use the team "Solo"/)).toBeInTheDocument();
+  expect(card("reviewer").getByLabelText("Name")).toHaveValue("Reviewer");
+  click(/^Solo/);
+  expect(screen.queryByText(/one agent is enough/)).toBeNull();
+  type(/^Message to/, "Add a pattern and have it reviewed");
+  expect(screen.getByText(/The team "Builder \+ Reviewer" has a reviewer for that/)).toBeInTheDocument();
+});

@@ -6,7 +6,7 @@ import { Icon } from "../../icons";
 import { Button, ErrorNote } from "../../ui";
 import { ChatList } from "./ChatList";
 import { ChatSettings } from "./ChatSettings";
-import { LIST, NEW, detach, draftKey, openChat, moveDraft, setChatView, showInPane, useChatView, useDraft } from "./chatState";
+import { LIST, NEW, detach, draftKey, openChat, moveDraft, setChatView, setQuestion, showInPane, useChatView, useDraft } from "./chatState";
 import { ChatView } from "./ChatView";
 import { Chips } from "./Composer";
 import { ChatIcon } from "./icons";
@@ -63,9 +63,9 @@ function FolderChats({ folder, name, onPlace, onLeave }: { folder: OpenFolder; n
 
 function NewChat({ folder, name }: { folder: FolderRef; name: string }) {
   const create = useCreateChat(folder), { models } = useChatView();
-  const key = draftKey(folder, NEW), { attachments } = useDraft(key);
+  const key = draftKey(folder, NEW), { text, attachments } = useDraft(key);
   return (
-    <ChatSettings action="Start the chat" busy={create.isPending} error={create.error}
+    <ChatSettings action="Start the chat" busy={create.isPending} error={create.error} question={{ text, onChange: (value) => setQuestion(key, value) }}
       onSave={(choice) => create.mutate(choice, { onSuccess: ({ chat_id }) => {
         setChatView({ connection: choice.connection_id, models: { ...models, [choice.connection_id]: { model: choice.model, effort: choice.effort } }, readFiles: choice.read_files });
         moveDraft(folder, NEW, chat_id);

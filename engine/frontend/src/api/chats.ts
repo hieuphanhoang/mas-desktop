@@ -31,11 +31,12 @@ const chatKey = (c: ChatRef) => ["chat", c.project_id, c.folder_id, c.chat_id] a
 export const useChatConnections = () =>
   useQuery({ queryKey: ["connections", "for chats"], queryFn: async () => (await get<{ items: Connection[] }>("/connections")).data.items.filter((c) => c.chat) });
 
-/** Asked from the CLI or the provider, which can take a moment; the list hardly ever changes. */
-export const useModels = (connection: string) =>
+/** Asked from the CLI or the provider, which can take a moment; the list hardly ever changes. Without ask it is only
+ *  there when it was asked for before. */
+export const useModels = (connection: string, ask = true) =>
   useQuery({
     queryKey: ["connections", "for chats", connection, "models"],
-    enabled: !!connection,
+    enabled: !!connection && ask,
     queryFn: async () => (await get<{ items: ModelOption[] }>(`/connections/${enc(connection)}/models`)).data.items,
     staleTime: 600_000,
   });

@@ -36,11 +36,12 @@ NOT_FOR_CHAT = dict(
     google=re.compile("embedding|tts|audio|live|image|veo|aqa"), openai_compatible=re.compile("embed|rerank|whisper"))
 
 
-def option(model, label=None, efforts=()):
-    return dict(model=model, label=str(label or model)[:200], efforts=list(efforts))
+def option(model, label=None, efforts=(), description=None):
+    return dict(model=model, label=str(label or model)[:200], efforts=list(efforts), description=str(description)[:300] if description else None)
 
 
-SIMULATED = [option("simulated-large", "Simulated large model", ("low", "medium", "high")), option("simulated-small", "Simulated small model")]
+SIMULATED = [option("simulated-large", "Simulated large model", ("low", "medium", "high"), "For complex work"),
+             option("simulated-small", "Simulated small model", (), "Fast, for simple tasks")]
 
 
 def options(found):
@@ -51,16 +52,16 @@ def options(found):
 # What the CLIs say
 
 def claude_models(found):
-    """Exact names instead of "opus" or "default", which mean another model after an update."""
+    """Exact names instead of "opus" or "default", which mean another model after an update. What "default" means now comes first."""
     found = [dict(m, name=m.get("resolvedModel") or m["value"]) for m in found]
-    named = {m["name"] for m in found if m["value"] != "default"}
-    return [option(m["name"], m.get("displayName"), m.get("supportedEffortLevels") or ())
-            for m in found if m["value"] != "default" or m["name"] not in named]
+    named, first = {m["name"] for m in found if m["value"] != "default"}, {m["name"] for m in found if m["value"] == "default"}
+    return [option(m["name"], m.get("displayName"), m.get("supportedEffortLevels") or (), m.get("description"))
+            for m in sorted(found, key=lambda m: m["name"] not in first) if m["value"] != "default" or m["name"] not in named]
 
 
 def codex_models(text):
     found = [m for m in json.loads(text)["models"] if m.get("visibility") == "list"]
-    return [option(m["slug"], m.get("display_name"), [level["effort"] for level in m.get("supported_reasoning_levels") or ()])
+    return [option(m["slug"], m.get("display_name"), [level["effort"] for level in m.get("supported_reasoning_levels") or ()], m.get("description"))
             for m in sorted(found, key=lambda m: m.get("priority", 0))]
 
 

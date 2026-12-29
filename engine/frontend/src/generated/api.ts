@@ -1905,6 +1905,8 @@ export interface components {
             label: string;
             /** @description Empty when the effort cannot be chosen or is not known. */
             efforts: string[];
+            /** @description What Claude Code or Codex says the model is good for. Both list the model that they recommend first. */
+            description: string | null;
         };
         AgentConnection: {
             connection_id: components["schemas"]["Id"];
