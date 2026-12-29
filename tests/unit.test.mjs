@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { freshFolder, dataQuestion, moveBlocker, ownFolders } from "../dist/firstStart.js";
 import { clean, SettingsFile } from "../dist/settings.js";
 import { mayRequest, webLink, withSecret } from "../dist/window.js";
-import { busy, otherEngineQuestion, quitQuestion, unsavedQuestion } from "../dist/words.js";
+import { busy, needed, otherEngineQuestion, quitQuestion, quitScheduleQuestion, unsavedQuestion, whyInTray } from "../dist/words.js";
 
 const engine = { origin: "http://127.0.0.1:23456", secret: "5e".repeat(32) };
 const SESSION = engine.origin + "/api/v1/session";
@@ -100,6 +100,17 @@ test("dialogs end with the safe answer, and offer a move only when it can work",
   assert.match(quitQuestion({ ...work, runs: [], answers: [chat] }).detail, /Chat "Pins" in Firmware, since/);
   assert.match(quitQuestion({ ...work, runs: [run, run], answers: [chat] }).message, /^2 agents and 1 chat are still working/);
   assert.deepEqual([busy(null), busy({ ...work, answers: [] }), busy({ ...work, answers: [chat] })], [0, 9, 10]);
+  // A schedule needs the app, too, and a quit names the run that it can cost. An older engine knows none.
+  const idle = { ...work, runs: [], queued_count: 0, terminals: [] };
+  const next_run = { project_name: "Firmware", title: "Review the last changes.", planned_at: "2027-01-04T02:00:00Z" };
+  assert.deepEqual([needed(idle), needed({ ...idle, next_run: null }), needed(work), needed({ ...idle, next_run })], [false, false, true, true]);
+  const planned = /"Review the last changes\." in Firmware is planned for \w{3},? \d Jan, \d\d:\d\d\. It is missed if MAS Desktop does not run then\./;
+  const only = quitScheduleQuestion({ ...idle, next_run });
+  assert.match(only.detail, planned);
+  assert.deepEqual(only.buttons.map((b) => b.id), ["finish", "stay"]);
+  assert.match(quitQuestion({ ...work, next_run }).detail, planned);
+  assert.match(whyInTray({ ...idle, next_run }), /^It sends your scheduled requests, the next one on \w{3},? \d Jan, \d\d:\d\d\. Open or quit/);
+  assert.match(whyInTray({ ...work, runs: [run], next_run }), /^1 agent is working\. Open or quit/);
   assert.match(otherEngineQuestion("D:\\old", { ...work, runs: [], answers: [chat] }, true).buttons[0].label, /when they finish/);
   assert.equal(unsavedQuestion.buttons.at(-1).id, "back");
   assert.deepEqual(otherEngineQuestion("D:\\old", null, true).buttons.map((b) => b.id), ["again", "quit"]);

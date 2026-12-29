@@ -137,7 +137,7 @@ def test_service_routes_and_who_may_use_them(app, client, tmp_path):
     client.headers[PROBE_HEADER] = "i" * 48
     status = client.get("/api/v1/service")
     contract_response(status, "/service")
-    assert status.json() == dict(state="running", started_by="command", runs=[], queued_count=0, terminals=[], answers=[])
+    assert status.json() == dict(state="running", started_by="command", runs=[], queued_count=0, terminals=[], answers=[], next_run=None)
     for path in ("/projects", "/capabilities", "/session", "/inbox"):
         assert client.get("/api/v1" + path).status_code == 401
     created = client.post("/api/v1/service/start-token")

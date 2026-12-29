@@ -21,6 +21,8 @@ export interface Work {
   answers?: { project_name: string; chat_title: string; started_at: string }[];
   queued_count: number;
   terminals: Worker[];
+  /** The next request that MAS sends by itself, or null. An older engine sends none. */
+  next_run?: { project_name: string; title: string; planned_at: string } | null;
 }
 
 export type Failure = "state_locked" | "port_unavailable" | "cannot_start";

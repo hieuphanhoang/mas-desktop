@@ -14,8 +14,14 @@ export const count = (n: number, one: string, many = one + "s") => `${n} ${n ===
 
 const since = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
+/** A day and time in English, like the text around it. */
+export const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
 /** How much a stop would interrupt: agents and chat answers. */
 export const busy = (work: Work | null | undefined) => (work?.runs.length ?? 0) + (work?.answers?.length ?? 0);
+
+/** Something runs, or a schedule is enabled: closing the window does not end the app. */
+export const needed = (work: Work) => busy(work) > 0 || !!work.next_run;
 
 /** "2 agents and 1 chat" */
 export const workers = (work: Work) =>
@@ -23,6 +29,10 @@ export const workers = (work: Work) =>
 
 /** "2 agents and 1 chat are" */
 export const workersAre = (work: Work) => `${workers(work)} ${busy(work) === 1 ? "is" : "are"}`;
+
+/** Told once for each reason, when the window is closed and the app goes on. */
+export const whyInTray = (work: Work) =>
+  `${busy(work) ? `${workersAre(work)} working.` : `It sends your scheduled requests, the next one on ${when(work.next_run!.planned_at)}.`} Open or quit the app with its tray icon.`;
 
 export function describeRuns(work: Work): string {
   const all = [...work.runs.map((run) => `•  ${run.agent_name} in ${run.project_name}, since ${since(run.started_at)}`),
@@ -32,10 +42,15 @@ export function describeRuns(work: Work): string {
   return shown.join("\n");
 }
 
+/** The run that a quit can cost. */
+const describeNext = (next: NonNullable<Work["next_run"]>) =>
+  `The scheduled request "${next.title}" in ${next.project_name} is planned for ${when(next.planned_at)}. It is missed if MAS Desktop does not run then.`;
+
 function describeRest(work: Work): string {
   const lines = [];
   if (work.queued_count) lines.push(`${count(work.queued_count, "waiting task")} will stay in the queue for the next start.`);
   if (work.terminals.length) lines.push(`${count(work.terminals.length, "terminal")} you opened from MAS will stay open.`);
+  if (work.next_run) lines.push(describeNext(work.next_run));
   return lines.join("\n");
 }
 
@@ -47,6 +62,13 @@ export const quitQuestion = (work: Work): Question<"finish" | "stop" | "stay"> =
     { id: "stop", label: "Stop them and quit" },
     { id: "stay", label: "Do not quit" },
   ],
+});
+
+/** Nothing runs, but MAS would send a request later. */
+export const quitScheduleQuestion = (work: Work): Question<"finish" | "stay"> => ({
+  message: "Quit MAS Desktop? It sends scheduled requests only while it runs.",
+  detail: [describeRest(work), "The Inbox shows a missed request at the next start. Nothing is sent by itself then: you decide."].join("\n\n"),
+  buttons: [{ id: "finish", label: "Quit" }, { id: "stay", label: "Do not quit" }],
 });
 
 export const silentQuestion: Question<"stop" | "stay"> = {
