@@ -500,3 +500,4 @@ body.resizing { cursor: col-resize; user-select: none; }
 .recommend ul { margin: 4px 0; padding-left: 18px; }
 .recommend [role="status"] { display: grid; gap: 6px; }
 .recommend select { min-width: 0; }
+.recommend .field--inline > span { white-space: nowrap; }

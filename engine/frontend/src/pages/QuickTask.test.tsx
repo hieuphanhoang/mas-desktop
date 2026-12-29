@@ -554,7 +554,7 @@ test("a recommendation says what, why and who pays; it is used only when the own
   expect(await review.findByText("Large")).toBeInTheDocument();
   expect(review.getByText("high")).toBeInTheDocument();
   expect(review.getByText("ChatGPT subscription (Codex): Subscription")).toBeInTheDocument();
-  expect(review.getByText(/A review needs care.*Codex lists this model first: "For complex work" Reviewer may still change what it owns/)).toBeInTheDocument();
+  expect(review.getByText(/A review needs care.*Codex lists this model first: "For complex work"\. Reviewer may still change what it owns/)).toBeInTheDocument();
   type(/^Message to/, "Fix a typo in the README"); // the reviewer still reviews; only the builder changes something
   fireEvent.click(card("builder").getByRole("button", { name: "Recommend" }));
   const small = within(screen.getByRole("group", { name: "Recommendation for Builder" }));

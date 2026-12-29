@@ -138,5 +138,5 @@ export function findModel(options: ModelOption[], connection: Connection, work: 
   const { of, plain } = light ?? all[0];
   const effort = EFFORTS[care].find((e) => of.has(e) || plain.efforts.includes(e)) ?? null, named = of.get(effort ?? "");
   const { model, label, description } = named ?? plain;
-  return { model, label: label || model, effort: named ? null : effort, why: `${program} ${light ? "says about this model" : "lists this model first"}${description ? `: "${description}"` : "."}` };
+  return { model, label: label || model, effort: named ? null : effort, why: `${program} ${light ? "says about this model" : "lists this model first"}${description ? `: "${description.replace(/\.$/, "")}".` : "."}` };
 }

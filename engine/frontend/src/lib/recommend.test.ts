@@ -88,10 +88,10 @@ const by = (id: string) => connections({}).items.find((c) => c.connection_id ===
 const ALL = ["low", "medium", "high", "max"];
 
 test("careful work gets the model that the program recommends, small work one that it calls fast", () => {
-  const options = [option("one", "For complex work", ALL), option("old", "Legacy fast model", ALL), option("two", "Fast and affordable", ["high", "medium"]), option("three", "Fastest", ALL)];
-  expect(findModel(options, by("codex"), "review", "")).toEqual({ model: "one", label: "ONE", effort: "high", why: 'Codex lists this model first: "For complex work"' });
+  const options = [option("one", "For complex work", ALL), option("old", "Legacy fast model", ALL), option("two", "Fast and affordable.", ["high", "medium"]), option("three", "Fastest", ALL)];
+  expect(findModel(options, by("codex"), "review", "")).toEqual({ model: "one", label: "ONE", effort: "high", why: 'Codex lists this model first: "For complex work".' });
   expect(findModel(options, by("codex"), "change", "x")).toMatchObject({ model: "one", effort: "medium" });
-  expect(findModel(options, by("claude"), "small", "")).toEqual({ model: "two", label: "TWO", effort: "medium", why: 'Claude Code says about this model: "Fast and affordable"' });
+  expect(findModel(options, by("claude"), "small", "")).toEqual({ model: "two", label: "TWO", effort: "medium", why: 'Claude Code says about this model: "Fast and affordable".' });
   expect(findModel([option("only")], by("claude"), "small", "")).toEqual({ model: "only", label: "ONLY", effort: null, why: "Claude Code lists this model first." });
 });
 
