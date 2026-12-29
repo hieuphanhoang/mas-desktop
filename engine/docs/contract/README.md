@@ -23,6 +23,10 @@ and a lead that is gone. The entries are worked out from the present state, one 
 /attention/{attention_id}/dismiss` hides one for as long as its problem lasts. Queued work of an agent that left
 the team now ends as `failed` with `not_found`, also when its queue was paused, because nobody could resume it.
 
+*Templates.* `/templates`: teams that the Owner saved from the editor. A template holds paths inside the project
+only, and a preferred connection only by its name and ID. `POST /templates/{template_id}/draft` fits one to a folder
+and names every assignment that has no place there, instead of keeping it or pointing to the old project.
+
 *Acceptance.* `GET` and `PUT .../threads/{thread_id}/acceptance`: the Owner's own decision about a result, apart
 from everything that agents write. It covers the comments that were there; a later comment makes it outdated.
 

@@ -36,6 +36,11 @@ def read_roster(root, folders, warnings):
                 members=table[1] if table else [])
 
 
+def default_profile(harness):
+    """What a new agent may do. For Codex, member would open the network to every host."""
+    return "member" if harness in ("claude", "agy", "opencode") else "default"
+
+
 def agent(name, role, paths, harness, solo):
     relay = harness == "relay"
     return dict(id=name.lower(), name=name, level_id="team", role=role, harness=harness,
@@ -43,7 +48,7 @@ def agent(name, role, paths, harness, solo):
                 reads=[ref(".")], log_ids=["main"], skills=[], log_duty="member",
                 invocation="relay" if relay else "owner" if solo else "callable",
                 launch_mode="manual" if relay else "managed",
-                permission_profile="member" if harness in ("claude", "agy", "opencode") else "default")
+                permission_profile=default_profile(harness))
 
 
 def draft(project, folders, agents):

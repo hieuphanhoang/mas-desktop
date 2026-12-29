@@ -1,13 +1,22 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, get, idempotencyKey } from "../api/client";
-import { useAgentAction, useApplyProject, useCapabilities, useChooseLead, useCreateProject, useInspectFolder, usePreviewProject, useSuggestRoster } from "../api/queries";
-import type { AgentConfig, Capabilities, ExistingRoster, FolderInspection, FolderPreset, Preview, ProjectConfig, ProjectRecord, RosterSuggestion, SuggestRosterRequest } from "../api/types";
+import {
+  setAgentConnection, useAgentAction, useApplyProject, useCapabilities, useChooseLead, useConnections, useCreateProject, useInspectFolder, usePreviewProject, useProject, useProjects, useSuggestRoster,
+} from "../api/queries";
+import type {
+  AgentConfig, Capabilities, Connection, ExistingRoster, FolderInspection, Preview, ProjectConfig, ProjectRecord, ProjectSummary, RosterSuggestion, SuggestRosterRequest, TemplateDraft,
+} from "../api/types";
 import { CodexNetworkGuard } from "../components/CodexNetworkGuard";
 import { PreviewView } from "../components/PreviewView";
+import { Ready, SavedTeams, TemplateFit } from "../components/SavedTeams";
 import { ErrorNote, Pill, Sep } from "../components/ui";
+import { billing, connectionName, misfit, usesConnection } from "../lib/connections";
 import { LOCAL_ROOT_RE, ROOT_HELP, hasGlob, hints as computeHints, normalize, normalizeRoot, projectIdProblem, textToPathRefs, withHarness } from "../lib/projectConfig";
-import { canLead, draftFromPreset, leadAgent, loadLaunch, needsNewPreview, newLaunch, outcome, saveLaunch, type Launch } from "../lib/quickTask";
+import {
+  canLead, connectionOf, connectionsToSave, draftFromPreset, isPlain, joinProject, leadAgent, loadLaunch, needsNewPreview, newLaunch, outcome, sameFolder, saveLaunch, type Launch,
+} from "../lib/quickTask";
+import { place } from "../lib/templates";
 import { DeliveryState } from "./AgentsPage";
 
 const localTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -25,7 +34,18 @@ export function QuickTaskPage() {
   const [draft, setDraft] = useState<ProjectConfig | null>(launch?.config ?? null);
   const [task, setTask] = useState(launch?.task ?? "");
   const [leadId, setLeadId] = useState(launch?.leadId);
+  /** The saved team in use, fitted to this folder. */
+  const [saved, setSaved] = useState<TemplateDraft | null>(null);
+  /** The connections that the Owner chose, by agent. */
+  const [paying, setPaying] = useState(launch?.connections ?? {});
+  const choices = useRef(0);
   const create = useCreateProject();
+  const connections = useConnections();
+  // A folder that was opened in the Workspace is a project already. Without a team it can get one here.
+  const projects = useProjects(), root = inspection?.root ?? draft?.project.root;
+  const known = root === undefined ? undefined : projects.data?.items.find((x) => sameFolder(x.root, root));
+  const record = useProject(known?.agent_count === 0 ? known.project_id : undefined).data;
+  const opened = record && isPlain(record.config) ? record : undefined;
 
   const put = (l: Launch | null) => { current.current = l; saveLaunch(l); setLaunch(l); };
   const update = (patch: Partial<Launch>) => { if (current.current) put({ ...current.current, ...patch }); };
@@ -34,13 +54,13 @@ export function QuickTaskPage() {
     const l = current.current;
     if (!l) return;
     try {
-      const r = await create.mutateAsync({ config: l.config, key: l.registerKey });
+      const r = await create.mutateAsync({ config: l.config, key: l.registerKey, etag: l.joins ? l.etag : undefined });
       update({ projectId: r.config.project.id, etag: r.etag });
     } catch (e) {
       if (outcome(e) !== "unanswered") update({ registerKey: idempotencyKey() });
     }
   };
-  const forgetFolder = () => { setInspection(null); setSuggestion(null); setPresetId(null); setDraft(null); };
+  const forgetFolder = () => { setInspection(null); setSuggestion(null); setPresetId(null); setDraft(null); setSaved(null); setPaying({}); };
   const restart = () => { put(null); create.reset(); forgetFolder(); setTask(""); };
 
   if (launch) {
@@ -52,7 +72,7 @@ export function QuickTaskPage() {
           <Step n={1} title="Register" state={launch.projectId ? "done" : create.isPending ? "working" : "waiting"}>
             {launch.projectId ? <span className="muted small">Registered as <Link to={`/projects/${launch.projectId}`}>{launch.projectId}</Link>.</span> : (
               <>
-                <span className="muted small">Stores a draft in the service. No project file is written.</span>
+                <span className="muted small">{launch.joins ? "Gives the team to the project of this folder." : "Stores a draft in the service."} No project file is written.</span>
                 <ErrorNote error={create.error} />
                 {create.error instanceof ApiError && create.error.code === "project_exists" && (
                   <div className="note note--warn small">This id or folder is already registered. Open it from <Link to="/projects">Projects</Link>, or go back and change the id or folder.</div>
@@ -72,17 +92,27 @@ export function QuickTaskPage() {
     );
   }
 
-  const choose = (p: FolderPreset, from: FolderInspection) => {
+  const choose = (p: { id: string; config: ProjectConfig }, from: FolderInspection, template: TemplateDraft | null = null) => {
+    choices.current++;
     setPresetId(p.id);
-    setLeadId(undefined);
+    setSaved(template);
+    setPaying({});
+    setLeadId(template?.template.lead_agent_id ?? undefined);
     setPick((n) => n + 1);
     // From the current draft: a suggestion arrives long after the click that asked for it.
     setDraft((d) => draftFromPreset(p, d
       ? { id: d.project.id, name: d.project.name, timezone: d.project.timezone }
-      : { id: from.suggested_id, name: from.suggested_name, timezone: localTimezone() }));
+      : opened ? opened.config.project : { id: from.suggested_id, name: from.suggested_name, timezone: localTimezone() }));
   };
   const presets = [...(inspection?.presets ?? []), ...(suggestion ? [suggestion.preset] : [])];
-  const start = () => { if (draft) { create.reset(); put(newLaunch(normalize(draft), task, leadAgent(draft, leadId)?.id)); void register(); } };
+  const pays = (a: AgentConfig) => connectionOf(a, paying, saved, connections.data);
+  const start = () => {
+    if (!draft) return;
+    create.reset();
+    const config = normalize(opened ? joinProject(draft, opened.config) : draft), joins = !!opened;
+    put(newLaunch(config, task, { leadId: leadAgent(config, leadId)?.id, connections: connectionsToSave(config, (a) => pays(a).id, joins), joins, etag: opened?.etag }));
+    void register();
+  };
 
   return (
     <section className="quick">
@@ -90,18 +120,17 @@ export function QuickTaskPage() {
         <h1 className="h1">Quick Task</h1>
         <Link className="btn" to="/projects">Cancel</Link>
       </div>
-      <p className="muted">Pick a folder and a team preset, then launch. Presets come from the folder's layout; no model is called unless you ask for a suggestion or send a task.</p>
+      <p className="muted">Pick a folder and a team, then launch. The presets come from the folder's layout, the saved teams from your projects. No model is called unless you ask for a suggestion or send a task.</p>
 
       <h2 className="h2">1. Folder</h2>
       <InspectForm initialRoot={draft?.project.root ?? ""} onReset={forgetFolder} onResult={setInspection} />
-      {inspection && <InspectionView i={inspection} />}
+      {inspection && <InspectionView i={inspection} known={known} joins={opened ? true : known?.agent_count || record ? false : null} />}
 
       {(inspection || draft) && (
         <>
           <h2 className="h2">2. Team</h2>
-          {inspection && (presets.length === 0
-            ? <div className="note note--warn">No preset fits this folder. <Link to="/projects/new">Register the project</Link> and configure it by hand.</div>
-            : (
+          {inspection && presets.length === 0 && <div className="note note--warn">No preset fits this folder. <Link to="/projects/new">Register the project</Link> and configure it by hand.</div>}
+          {inspection && (
               <div className="presets" role="group" aria-label="Presets">
                 {presets.map((p) => (
                   <button key={p.id} type="button" className={`preset ${presetId === p.id ? "preset--on" : ""}`} aria-pressed={presetId === p.id} onClick={() => choose(p, inspection)}>
@@ -110,8 +139,11 @@ export function QuickTaskPage() {
                     <span className="badges">{p.config.agents.map((a) => <span key={a.id} className="badge">{a.name}: {a.harness}</span>)}</span>
                   </button>
                 ))}
+                <SavedTeams key={inspection.root} root={inspection.root} chosen={saved && presetId}
+                  onStart={() => { const mine = ++choices.current; return () => choices.current === mine; }}
+                  onChosen={(d) => choose({ id: d.template.template_id, config: d.config }, inspection, d)} />
               </div>
-            ))}
+            )}
           {inspection && (
             <SuggestPanel root={inspection.root} task={task} setTask={setTask}
               onResult={(s) => { setSuggestion(s); choose(s.preset, inspection); }} />
@@ -120,8 +152,9 @@ export function QuickTaskPage() {
         </>
       )}
       {draft && (
-        <Configure key={pick} draft={draft} setDraft={setDraft} entries={inspection?.top_level_entries ?? []}
-          warnings={inspection?.presets.find((p) => p.id === presetId)?.warnings ?? []} task={task} setTask={setTask} leadId={leadId} setLeadId={setLeadId} onStart={start} />
+        <Configure key={pick} draft={draft} setDraft={setDraft} entries={inspection?.top_level_entries ?? []} saved={saved} fixed={opened?.config.project.id}
+          connections={connections.data} pays={pays} onPays={(id, connection) => setPaying({ ...paying, [id]: connection })}
+          warnings={saved?.warnings ?? inspection?.presets.find((p) => p.id === presetId)?.warnings ?? []} task={task} setTask={setTask} leadId={leadId} setLeadId={setLeadId} onStart={start} />
       )}
     </section>
   );
@@ -162,10 +195,14 @@ function InspectForm({ initialRoot, onReset, onResult }: { initialRoot: string; 
   );
 }
 
-function InspectionView({ i }: { i: FolderInspection }) {
+/** `joins`: whether the project of this folder can get a team here; null while MAS looks. */
+function InspectionView({ i, known, joins }: { i: FolderInspection; known: ProjectSummary | undefined; joins: boolean | null }) {
   return (
     <div className="panel form">
       <div><strong>{i.suggested_name}</strong> <code>{i.root}</code> {i.has_handoff && <Pill tone="info">has .handoff</Pill>}</div>
+      {known && joins !== null && (joins
+        ? <div className="note small" role="status">This folder is already the project <Link to={`/projects/${known.project_id}`}>{known.name}</Link>, which has no team yet. The team that you choose here is added to it.</div>
+        : <div className="note note--warn small" role="status">This folder already belongs to the project <Link to={`/projects/${known.project_id}`}>{known.name}</Link>, which is set up. Change its team on its page.</div>)}
       {i.top_level_entries.length === 0
         ? <div className="muted small">The folder has no working entries yet.</div>
         : <div className="badges" role="group" aria-label="Top-level entries">{i.top_level_entries.map((e) => <span key={e} className={`badge ${hasGlob(e) ? "badge--warn" : ""}`}>{e}</span>)}</div>}
@@ -277,10 +314,18 @@ function SuggestionView({ s }: { s: RosterSuggestion }) {
 
 // ---- stages 2 and 3: team and first task -----------------------------------------------------
 
-function Configure({ draft, setDraft, entries, warnings, task, setTask, leadId, setLeadId, onStart }: {
+type Pays = ReturnType<typeof connectionOf>;
+
+function Configure({ draft, setDraft, entries, saved, fixed, connections, pays, onPays, warnings, task, setTask, leadId, setLeadId, onStart }: {
   draft: ProjectConfig;
   setDraft: (c: ProjectConfig) => void;
   entries: string[];
+  saved: TemplateDraft | null;
+  /** The ID of a project that exists already. It cannot change. */
+  fixed: string | undefined;
+  connections: Connection[] | undefined;
+  pays: (a: AgentConfig) => Pays;
+  onPays: (agent: string, connection: string) => void;
   warnings: string[];
   task: string;
   setTask: (t: string) => void;
@@ -293,13 +338,19 @@ function Configure({ draft, setDraft, entries, warnings, task, setTask, leadId, 
   const p = draft.project;
   const setProject = (patch: Partial<ProjectConfig["project"]>) => setDraft({ ...draft, project: { ...p, ...patch } });
   const setAgent = (a: AgentConfig) => setDraft({ ...draft, agents: draft.agents.map((x) => (x.id === a.id ? a : x)) });
-  const owned = new Set(draft.agents.flatMap((a) => a.owns.map((o) => o.path)));
+  const main = draft.folders.find((f) => sameFolder(f.path, p.root))?.id ?? "root";
+  const owned = new Set(draft.agents.flatMap((a) => a.owns.map((o) => (place(draft, o) ?? "").split("/")[0])));
   const free = entries.filter((e) => !owned.has(e) && !hasGlob(e));
   const blockers = [
-    projectIdProblem(p.id),
+    !fixed && projectIdProblem(p.id),
     !p.name.trim() && "Give the project a name.",
     !p.timezone.trim() && "Set a timezone.",
     draft.agents.some((a) => !a.name.trim() || !a.model.trim()) && "Every agent needs a name and a model.",
+    draft.agents.some((a) => !a.role.trim()) && "Every agent needs a role.",
+    ...draft.agents.filter(usesConnection).map((a) => {
+      const { id, problem } = pays(a), c = connections?.find((x) => x.connection_id === id), wrong = c && misfit(c, a);
+      return !id ? `Choose a connection for ${a.name}. ${problem}` : wrong && `${a.name}: ${wrong}.`;
+    }),
     !draft.agents.some((a) => a.owns.length) && "No agent owns a path yet. Add at least one, for example src; it does not have to exist.",
   ].filter((x): x is string => !!x);
   const networked = draft.agents.filter((a) => a.harness === "codex" && a.permission_profile === "member");
@@ -307,14 +358,21 @@ function Configure({ draft, setDraft, entries, warnings, task, setTask, leadId, 
   const members = draft.agents.filter(canLead);
   return (
     <>
+      {saved && (
+        <TemplateFit saved={saved} draft={draft} onAssign={(r) => setDraft({
+          ...draft, agents: draft.agents.map((a) => (a.id === r.agent_id ? { ...a, owns: [...a.owns, { folder_id: main, path: r.path }] } : a)),
+        })} />
+      )}
       {warnings.length > 0 && <ul className="note note--warn small" aria-label="Preset warnings">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
       <div className="grid2 agent-form">
-        <label className="field"><span>Project id</span><input name="project-id" value={p.id} onChange={(e) => setProject({ id: e.target.value })} /></label>
+        <label className="field"><span>Project id</span><input name="project-id" value={fixed ?? p.id} disabled={!!fixed} onChange={(e) => setProject({ id: e.target.value })} /></label>
         <label className="field"><span>Project name</span><input name="project-name" value={p.name} onChange={(e) => setProject({ name: e.target.value })} /></label>
         <label className="field"><span>Timezone</span><input name="project-timezone" value={p.timezone} onChange={(e) => setProject({ timezone: e.target.value })} /></label>
       </div>
       <div className="cards">
-        {draft.agents.map((a) => <AgentCard key={a.id} a={a} free={free} caps={caps.data} onChange={setAgent} />)}
+        {draft.agents.map((a) => (
+          <AgentCard key={a.id} a={a} free={free} main={main} caps={caps.data} connections={connections} pays={pays(a)} onPays={(id) => onPays(a.id, id)} onChange={setAgent} />
+        ))}
       </div>
       <p className="muted small">Protected from every agent: {draft.guard_policy.protected_paths.map((r) => r.path).join(", ")}.</p>
       {lead && members.length > 1 && (
@@ -346,13 +404,26 @@ function Configure({ draft, setDraft, entries, warnings, task, setTask, leadId, 
 
 const RUNNABLE: AgentConfig["harness"][] = ["claude", "codex", "agy", "opencode", "relay"];
 
-function AgentCard({ a, free, caps, onChange }: { a: AgentConfig; free: string[]; caps: Capabilities | undefined; onChange: (a: AgentConfig) => void }) {
-  const [owns, setOwns] = useState(() => a.owns.map((o) => o.path).join("\n"));
-  const editOwns = (text: string) => {
-    setOwns(text);
+function AgentCard({ a, free, main, caps, connections, pays, onPays, onChange }: {
+  a: AgentConfig;
+  free: string[];
+  /** The id of the project folder, where the free entries are. */
+  main: string;
+  caps: Capabilities | undefined;
+  connections: Connection[] | undefined;
+  pays: Pays;
+  onPays: (connection: string) => void;
+  onChange: (a: AgentConfig) => void;
+}) {
+  const refsOf = (text: string) => {
     const refs = textToPathRefs(text, a.cwd_folder_id);
-    onChange({ ...a, owns: refs.filter((r, i) => refs.findIndex((x) => x.folder_id === r.folder_id && x.path === r.path) === i) });
+    return refs.filter((r, i) => refs.findIndex((x) => x.folder_id === r.folder_id && x.path === r.path) === i);
   };
+  const lines = (refs: AgentConfig["owns"]) => refs.map((o) => (o.folder_id === a.cwd_folder_id ? o.path : `${o.folder_id}:${o.path}`)).join("\n");
+  const [typed, setTyped] = useState(() => lines(a.owns));
+  // A path can also come from the list of the saved team above.
+  const owns = lines(refsOf(typed)) === lines(a.owns) ? typed : lines(a.owns);
+  const editOwns = (text: string) => { setTyped(text); onChange({ ...a, owns: refsOf(text) }); };
   const adapter = caps?.adapters.find((x) => x.harness === a.harness);
   const profiles = caps?.permission_profiles.filter((x) => x.harness === a.harness) ?? [];
   const profile = profiles.find((x) => x.id === a.permission_profile);
@@ -367,14 +438,22 @@ function AgentCard({ a, free, caps, onChange }: { a: AgentConfig; free: string[]
           </select>
         </label>
       </div>
-      <label className="field"><span>Model</span><input name={`${a.id}-model`} value={a.model} onChange={(e) => onChange({ ...a, model: e.target.value })} placeholder={a.harness === "opencode" ? "provider/model" : ""} /></label>
+      {usesConnection(a) && <PaidBy a={a} connections={connections} pays={pays} onPays={onPays} />}
+      <div className="grid2">
+        <label className="field"><span>Model</span><input name={`${a.id}-model`} value={a.model} onChange={(e) => onChange({ ...a, model: e.target.value })} placeholder={a.harness === "opencode" ? "provider/model" : ""} /></label>
+        {a.harness !== "relay" && <label className="field"><span>Effort</span><input name={`${a.id}-effort`} value={a.effort ?? ""} onChange={(e) => onChange({ ...a, effort: e.target.value || undefined })} placeholder="default" /></label>}
+      </div>
+      <details open={!a.role.trim() || undefined}>
+        <summary className="small">Role: {a.role.trim().length > 140 ? `${a.role.trim().slice(0, 140)}...` : a.role.trim() || "missing"}</summary>
+        <label className="field"><span>What {a.name || "this agent"} does</span><textarea name={`${a.id}-role`} rows={3} maxLength={2000} value={a.role} onChange={(e) => onChange({ ...a, role: e.target.value })} /></label>
+      </details>
       {adapter && adapter.availability !== "available" && adapter.availability !== "manual" && <div className="note note--warn small">{a.harness} is {adapter.availability}: {adapter.reason}</div>}
       <label className="field"><span>Owns (one path per line)</span><textarea name={`${a.id}-owns`} rows={4} value={owns} onChange={(e) => editOwns(e.target.value)} placeholder="src" /></label>
       {a.owns.length === 0 && <div className="muted small">No owned paths: {a.name || "this agent"} can read the project but not edit it.</div>}
       {globs.length > 0 && <div className="note note--warn small">Glob characters in {globs.map((o) => o.path).join(", ")} may widen the harness's edit rules.</div>}
       {free.length > 0 && (
         <div className="badges" role="group" aria-label={`Unassigned entries for ${a.name}`}>
-          {free.map((e) => <button key={e} type="button" className="badge badge--add" onClick={() => editOwns([owns.trimEnd(), e].filter(Boolean).join("\n"))}>+ {e}</button>)}
+          {free.map((e) => <button key={e} type="button" className="badge badge--add" onClick={() => editOwns([owns.trimEnd(), a.cwd_folder_id === main ? e : `${main}:${e}`].filter(Boolean).join("\n"))}>+ {e}</button>)}
         </div>
       )}
       {a.harness === "codex" ? <CodexNetworkGuard a={a} onChange={onChange} /> : a.harness !== "relay" && (
@@ -392,6 +471,25 @@ function AgentCard({ a, free, caps, onChange }: { a: AgentConfig; free: string[]
         {!adapter && <p>Limits for {a.harness} could not be read from the service.</p>}
       </details>
     </fieldset>
+  );
+}
+
+/** What pays for an agent, and whether it is ready. An API key is never chosen by itself. */
+function PaidBy({ a, connections, pays, onPays }: { a: AgentConfig; connections: Connection[] | undefined; pays: Pays; onPays: (connection: string) => void }) {
+  const fits = (connections ?? []).filter((c) => c.agent_harnesses.some((h) => h === a.harness));
+  const now = fits.find((c) => c.connection_id === pays.id);
+  return (
+    <div className="field">
+      <label className="field"><span>Connection</span>
+        <select name={`${a.id}-connection`} value={pays.id ?? ""} onChange={(e) => onPays(e.target.value)}>
+          {!pays.id && <option value="" disabled>Choose a connection</option>}
+          {pays.id && !now && <option value={pays.id}>{pays.id}</option>}
+          {fits.map((c) => <option key={c.connection_id} value={c.connection_id}>{connectionName(c)}</option>)}
+        </select>
+      </label>
+      {pays.problem && <div className="note note--bad small">{pays.problem}</div>}
+      {now && <span className="muted small">{billing(now)}, <Ready id={now.connection_id} /></span>}
+    </div>
   );
 }
 
@@ -431,6 +529,12 @@ function RegisteredSteps({ projectId, launch, update, onRestart }: { projectId: 
       if (launch.leadId && !launch.leadSaved && launch.config.agents.filter(canLead).length > 1) {
         await chooseLead.mutateAsync({ agent_id: launch.leadId, key: idempotencyKey() });
         update({ leadSaved: true });
+      }
+      if (!launch.connectionsSaved) {
+        // A project that existed before may still hold a session of an agent with the same name; this team starts anew.
+        for (const [agent, connection_id] of Object.entries(launch.connections ?? {}))
+          await setAgentConnection(projectId, agent, { connection_id, start_new_session: true, key: idempotencyKey() });
+        update({ connectionsSaved: true });
       }
       let etag = launch.etag;
       if (!etag) {

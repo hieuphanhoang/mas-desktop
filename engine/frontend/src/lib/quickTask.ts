@@ -1,7 +1,8 @@
 // Quick Task launch state. It is kept in this tab's sessionStorage and saved before each request, so a
 // reload or a lost response resumes with the same Idempotency-Key instead of repeating a side effect.
 import { ApiError, idempotencyKey } from "../api/client";
-import type { AgentConfig, Delivery, FolderPreset, ProjectConfig } from "../api/types";
+import type { AgentConfig, Connection, Delivery, FolderPreset, ProjectConfig, TemplateDraft } from "../api/types";
+import { usesConnection } from "./connections";
 
 export interface Launch {
   config: ProjectConfig;
@@ -9,6 +10,11 @@ export interface Launch {
   /** The agent that the Owner saw as the lead; saved in the engine once the project is registered. */
   leadId?: string;
   leadSaved?: boolean;
+  /** What pays for each agent, where it is not simply the sign-in of its CLI. Saved like the lead. */
+  connections?: Record<string, string>;
+  connectionsSaved?: boolean;
+  /** The folder is already a project, one without a team. It gets this team instead of a second registration. */
+  joins?: boolean;
   registerKey: string;
   previewKey: string;
   applyKey: string;
@@ -29,9 +35,9 @@ export interface Launch {
   delivery?: Delivery;
 }
 
-export function newLaunch(config: ProjectConfig, task: string, leadId?: string): Launch {
+export function newLaunch(config: ProjectConfig, task: string, more: Pick<Launch, "leadId" | "connections" | "joins" | "etag"> = {}): Launch {
   return {
-    config, task, leadId, adopt: false, applied: false, sending: false, uncertain: false,
+    config, task, ...more, adopt: false, applied: false, sending: false, uncertain: false,
     registerKey: idempotencyKey(), previewKey: idempotencyKey(), applyKey: idempotencyKey(), messageKey: idempotencyKey(),
   };
 }
@@ -76,7 +82,7 @@ const STALE_PREVIEW = new Set(["preview_expired", "file_conflict", "apply_confli
 export const needsNewPreview = (e: unknown) => e instanceof ApiError && STALE_PREVIEW.has(e.code);
 
 /** An editable draft from a preset: Codex always starts without network, .git and .agents are protected. */
-export function draftFromPreset(preset: FolderPreset, project: Pick<ProjectConfig["project"], "id" | "name" | "timezone">): ProjectConfig {
+export function draftFromPreset(preset: Pick<FolderPreset, "config">, project: Pick<ProjectConfig["project"], "id" | "name" | "timezone">): ProjectConfig {
   const c = preset.config;
   const kept = c.guard_policy.protected_paths;
   const missing = c.folders
@@ -89,6 +95,34 @@ export function draftFromPreset(preset: FolderPreset, project: Pick<ProjectConfi
     guard_policy: { ...c.guard_policy, protected_paths: [...kept, ...missing] },
   };
 }
+
+/** A project as the Workspace makes it for an opened folder. Whatever else it had, a team would replace. */
+export const isPlain = (c: ProjectConfig) =>
+  !c.agents.length && !c.logs.length && !c.levels.length && !c.rituals.length && c.folders.length === 1 && c.folders[0].id === "root";
+/** The team for such a project. Its own settings stay. */
+export const joinProject = (team: ProjectConfig, known: ProjectConfig): ProjectConfig => ({
+  ...team, project: { ...known.project, name: team.project.name, timezone: team.project.timezone }, retention: known.retention, adapter_options: known.adapter_options,
+});
+
+/** Windows takes D:/App and d:/app for the same folder. */
+export const sameFolder = (a: string, b: string) => {
+  const [x, y] = [a, b].map((s) => s.replace(/\/+$/, ""));
+  return x === y || (/^[a-z]:/i.test(x) && x.toLowerCase() === y.toLowerCase());
+};
+
+/** What pays for an agent of the draft: the Owner's choice, then what a saved team prefers, then the sign-in of its CLI.
+ *  Null while the preferred one cannot be used and nothing else was chosen: MAS never takes another one by itself. */
+export function connectionOf(a: AgentConfig, chosen: Record<string, string>, saved: TemplateDraft | null, list: Connection[] | undefined): { id: string | null; problem: string | null } {
+  const fits = (id: string) => !list || list.some((c) => c.connection_id === id && c.agent_harnesses.some((h) => h === a.harness));
+  if (chosen[a.id] && fits(chosen[a.id])) return { id: chosen[a.id], problem: null };
+  const wish = saved?.template.agents.find((x) => x.id === a.id)?.harness === a.harness ? saved.connections.find((c) => c.agent_id === a.id) : undefined;
+  if (wish?.problem) return { id: null, problem: wish.problem };
+  return { id: wish?.connection.connection_id ?? a.harness, problem: null };
+}
+
+/** The choices to save. Without one an agent uses its CLI's own sign-in, unless the project remembers something else. */
+export const connectionsToSave = (c: ProjectConfig, of: (a: AgentConfig) => string | null, joins: boolean) =>
+  Object.fromEntries(c.agents.filter(usesConnection).flatMap((a): [string, string][] => { const id = of(a); return id && (joins || id !== a.harness) ? [[a.id, id]] : []; }));
 
 /** A request is written into a log, so only a member that has one can get it. */
 export const canLead = (a: Pick<AgentConfig, "log_duty" | "log_ids">) => a.log_duty === "member" && a.log_ids.length > 0;

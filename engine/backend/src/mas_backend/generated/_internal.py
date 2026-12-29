@@ -827,6 +827,22 @@ class VcsCommits(BaseModel):
     items: list[Item] = Field(..., max_length=50)
 
 
+class Use(StrEnum):
+    edits = 'edits'
+    reads = 'reads'
+    works_in = 'works_in'
+    log = 'log'
+    instructions = 'instructions'
+
+
+class Problem(Enum):
+    missing = 'missing'
+    outside = 'outside'
+    link = 'link'
+    protected = 'protected'
+    NoneType_None = None
+
+
 class ThreadAcceptance(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1658,6 +1674,60 @@ class VcsDiff(BaseModel):
     review_snapshot: ReviewSnapshot
 
 
+class Agent2(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: Id
+    name: str
+    role: str
+    harness: Harness3
+    model: str
+    effort: str | None
+    connection: ConnectionRef | None = Field(
+        ...,
+        description='The preferred one, by name and ID and never with a key. Null when MAS does not start the agent.',
+    )
+
+
+class TeamTemplate(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    template_id: Id
+    name: constr(min_length=1, max_length=80)
+    saved_from: str = Field(..., description='Name of the project it was saved from.')
+    created_at: Timestamp
+    updated_at: Timestamp
+    lead_agent_id: Id | None
+    agents: list[Agent2]
+
+
+class Folder1(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    agent_id: Id
+    use: Use
+    path: str = Field(
+        ...,
+        description='Below the project folder. It never holds the place of the old project.',
+    )
+    problem: Problem | None = Field(
+        ...,
+        description='Null when it is in the configuration. missing: not in this folder. outside: it was not below the\nfolder of the old project. link: here it is a link. protected: it would cover a protected path or a log.\n',
+    )
+
+
+class Connection1(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    agent_id: Id
+    connection: ConnectionRef
+    problem: constr(max_length=2000) | None
+
+
 class ProjectLead(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1915,6 +1985,16 @@ class SaveMcpServerRequest(BaseModel):
     values: list[McpValueInput] = Field(..., max_length=50)
 
 
+class Agent3(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    project_id: Id
+    project_name: str
+    agent_id: Id
+    agent_name: str
+
+
 class McpServer(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1945,7 +2025,7 @@ class McpServer(BaseModel):
     tools: list[McpTool] = Field(
         ..., description='Found by the last successful test of this definition.'
     )
-    agents: list[Agent1] = Field(..., description='Agents that use it now.')
+    agents: list[Agent3] = Field(..., description='Agents that use it now.')
 
 
 class McpImportItem(BaseModel):
@@ -2106,6 +2186,34 @@ class FolderInspection(BaseModel):
         description='Partial draft for Owner review. Members retain the original Markdown column names and text values.',
     )
     presets: list[FolderPreset]
+
+
+class SaveTemplateRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    name: constr(min_length=1, max_length=80)
+    config: ProjectConfig
+    replace: bool | None = Field(
+        False, description='Take the place of the template with this name.'
+    )
+
+
+class TemplateDraft(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    template: TeamTemplate
+    config: ProjectConfig
+    folders: list[Folder1] = Field(
+        ...,
+        description='What the template says about folders and files, in the order of the team. That everybody reads the project folder is left out.',
+    )
+    connections: list[Connection1] = Field(
+        ...,
+        description='For each agent that MAS starts, the connection of the template and why it cannot be used, if so.',
+    )
+    warnings: list[str]
 
 
 class RosterSuggestion(BaseModel):

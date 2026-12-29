@@ -45,6 +45,8 @@ import type {
   SaveDocumentRequest,
   SavedDocument,
   SuggestRosterRequest,
+  TeamTemplate,
+  TemplateDraft,
   TextEncoding,
   ThreadAcceptance,
   ThreadDocument,
@@ -64,6 +66,7 @@ export const keys = {
   connections: ["connections"] as const,
   connectionStatus: (id: string) => ["connection-status", id] as const,
   projects: ["projects"] as const,
+  templates: ["templates"] as const,
   project: (id: string) => ["project", id] as const,
   agents: (id: string) => ["agents", id] as const,
   calls: (id: string, agent?: string) => ["calls", id, agent ?? ""] as const,
@@ -338,11 +341,12 @@ export const useTestConnection = (id: string) =>
 export const useOpenSignIn = (id: string) =>
   useMutation({ mutationFn: async (key: string) => (await post<OpenedSignIn>(`${connection(id)}/sign-in`, undefined, { idempotencyKey: key })).data });
 
+export const setAgentConnection = async (projectId: string, agentId: string, v: { connection_id: string; start_new_session: boolean; key: string }) =>
+  (await put<AgentView>(`${p(projectId)}/agents/${enc(agentId)}/connection`, { connection_id: v.connection_id, start_new_session: v.start_new_session }, { idempotencyKey: v.key })).data;
 export function useSetAgentConnection(projectId: string, agentId: string) {
   const changed = useConnectionsChanged();
   return useMutation({
-    mutationFn: async (v: { connection_id: string; start_new_session: boolean; key: string }) =>
-      (await put<AgentView>(`${p(projectId)}/agents/${enc(agentId)}/connection`, { connection_id: v.connection_id, start_new_session: v.start_new_session }, { idempotencyKey: v.key })).data,
+    mutationFn: (v: { connection_id: string; start_new_session: boolean; key: string }) => setAgentConnection(projectId, agentId, v),
     onSuccess: () => changed(),
   });
 }
@@ -393,14 +397,42 @@ export function useSuggestRoster() {
   });
 }
 
+/** The teams that the Owner saved, by name. */
+export const useTemplates = () =>
+  useQuery({ queryKey: keys.templates, queryFn: async () => (await get<{ items: TeamTemplate[] }>("/templates")).data.items });
+
+/** Saves a team as the editor shows it. With `replace` it takes the place of the one with this name. */
+export function useSaveTemplate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ key, ...body }: { name: string; config: ProjectConfig; replace: boolean; key: string }) => (await post<TeamTemplate>("/templates", body, { idempotencyKey: key })).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.templates }),
+  });
+}
+
+export function useDeleteTemplate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { id: string; key: string }) => (await del(`/templates/${enc(v.id)}`, { idempotencyKey: v.key })).data,
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.templates }),
+  });
+}
+
+/** Fits a saved team to a folder. Like the inspection it registers and writes nothing. */
+export const useTemplateDraft = () =>
+  useMutation({ mutationFn: async (v: { id: string; root: string; key: string }) => (await post<TemplateDraft>(`/templates/${enc(v.id)}/draft`, { root: v.root }, { idempotencyKey: v.key })).data });
+
+/** Registers a project. With the etag of a project that has no team yet, that project gets this one. */
 export function useCreateProject() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (v: { config: ProjectConfig; key: string }) => {
-      const r = await post<ProjectRecord>("/projects", v.config, { idempotencyKey: v.key });
+    mutationFn: async (v: { config: ProjectConfig; key: string; etag?: string }) => {
+      const r = v.etag
+        ? await put<ProjectRecord>(p(v.config.project.id), v.config, { ifMatch: v.etag, idempotencyKey: v.key })
+        : await post<ProjectRecord>("/projects", v.config, { idempotencyKey: v.key });
       return { ...r.data, etag: r.etag ?? `"${r.data.revision}"` };
     },
-    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.projects }),
+    onSuccess: (r) => { void qc.invalidateQueries({ queryKey: keys.projects }); void qc.invalidateQueries({ queryKey: keys.project(r.config.project.id) }); },
   });
 }
 

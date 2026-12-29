@@ -88,4 +88,42 @@ describe("version 0.2.0", { concurrency: 4 }, () => {
     one.command("close");
     assert.equal(await one.ended(), 0);
   });
+
+  it("a saved team fits another folder, names the missing test folder and never leads back to the old project", async ({ folder, app }) => {
+    const one = await app().start();
+    const first = path.join(folder, "first"), second = path.join(folder, "second"), slash = (p) => p.replaceAll("\\", "/");
+    for (const place of [path.join(first, "tests"), path.join(second, "src")]) fs.mkdirSync(place, { recursive: true });
+    await team(one, first, (_, config) => { config.agents[1].effort = "high"; }, "duo");
+    await visit(one, "Projects");
+    await one.page.getByRole("table").getByRole("link", { name: "first", exact: true }).click();
+    await one.page.getByRole("button", { name: "Edit project" }).click();
+    await one.page.getByRole("button", { name: "Save as template" }).click();
+    const form = one.page.getByRole("form", { name: "Save as template" });
+    await form.getByLabel("Name of the team").fill("Lamp team");
+    await form.getByRole("button", { name: "Save template" }).click();
+    await one.page.getByText("Saved as Lamp team.").waitFor();
+
+    // The second folder is open in the Workspace, so it is a project already, one without a team.
+    const { body: opened } = await one.api("POST", "/projects/open-folder", { root: slash(second) });
+    await one.page.getByRole("link", { name: "Quick Task", exact: true }).click();
+    await one.page.getByLabel("Root folder").fill(second);
+    await one.page.getByRole("button", { name: "Inspect folder" }).click();
+    await one.page.getByText("which has no team yet").waitFor();
+    await one.page.getByRole("group", { name: "Saved teams" }).getByRole("button", { name: /^Lamp team/ }).click();
+    const fit = one.page.getByRole("region", { name: "The saved team in this folder" });
+    await fit.getByText("Not in this folder. Reviewer gets no access to it.").waitFor();
+    await fit.getByText(`${slash(second)}/src`).waitFor();
+    assert.equal(await one.page.getByRole("group", { name: "Agent reviewer" }).getByLabel(/^Owns/).inputValue(), "");
+    assert.deepEqual(fs.readdirSync(second), ["src"]); // up to here only a draft
+
+    await one.page.getByRole("button", { name: "Register and preview" }).click();
+    await one.page.getByRole("button", { name: "Apply these files" }).click();
+    await one.page.getByText("Files written. No agent has been started.").waitFor();
+    const { body: { config } } = await one.api("GET", "/projects/" + opened.project_id);
+    assert.deepEqual(config.agents.map((a) => [a.name, a.effort, a.owns.map((o) => o.path)]), [["Builder", undefined, ["src"]], ["Reviewer", "high", []]]);
+    const written = fs.readFileSync(path.join(second, ".agents/mas/project.json"), "utf8") + fs.readFileSync(path.join(second, ".handoff/ROSTER.md"), "utf8");
+    for (const text of [JSON.stringify(config), written]) assert.ok(!text.includes(slash(first)));
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+  });
 });
