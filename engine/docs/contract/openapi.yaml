@@ -457,6 +457,104 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/OpenedFolder'}
         default: {$ref: '#/components/responses/Error'}
+  /templates:
+    get:
+      operationId: listTemplates
+      security: [{LocalSession: []}]
+      summary: The teams that the Owner saved
+      description: |
+        By name. A template holds no key, session, conversation, permission or
+        absolute folder.
+      responses:
+        '200':
+          description: Every saved team, 100 at most.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/TeamTemplate'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: saveTemplate
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Save a team for other projects
+      description: |
+        Takes the configuration as the editor shows it, saved or not. Its
+        project.id names the registered project whose lead and connections are
+        noted. Kept are roles, levels, who may call whom, the lead, models,
+        efforts, folders inside the project and the preferred connection by its
+        name and ID. Everything else stays behind: folders outside the project,
+        permissions, limits, sessions, conversations and MCP servers. For an
+        agent whose ID was changed in the editor, renamed says which ID the saved
+        project knows it by. 409 name_taken unless replace is true, 409
+        too_many_templates at 100.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveTemplateRequest'}
+      responses:
+        '201':
+          description: The saved team.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TeamTemplate'}
+        default: {$ref: '#/components/responses/Error'}
+  /templates/{template_id}:
+    parameters: [{$ref: '#/components/parameters/TemplateId'}]
+    delete:
+      operationId: deleteTemplate
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Delete a saved team
+      description: Projects that were set up with it keep their team.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [template_id, deleted]
+                properties:
+                  template_id: {$ref: '#/components/schemas/Id'}
+                  deleted: {const: true}
+        default: {$ref: '#/components/responses/Error'}
+  /templates/{template_id}/draft:
+    parameters: [{$ref: '#/components/parameters/TemplateId'}]
+    post:
+      operationId: draftFromTemplate
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Fit a saved team to a folder
+      description: |
+        Owner-only inspection, like inspectFolder: nothing is registered or
+        written. Only folders below the given root come into the configuration.
+        An assignment that has no place there is left out and named in folders,
+        with the reason. Permissions are those of a new team. Use a new key to
+        look at the folder again.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [root]
+              properties:
+                root: {$ref: 'project.schema.json#/$defs/LocalRoot'}
+      responses:
+        '200':
+          description: A configuration to review, and what is different here.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TemplateDraft'}
+        default: {$ref: '#/components/responses/Error'}
   /projects/suggest-roster:
     post:
       operationId: suggestRoster
@@ -1074,6 +1172,7 @@ paths:
         connection's agent_harnesses do not hold the agent's type. A conversation
         begun with one login is not continued with another: an agent that has a
         session needs start_new_session: true, otherwise 409 new_session_needed.
+        With start_new_session it starts a new one also when the connection stays.
         409 agent_busy while it works, waits in an Owner terminal or is unknown.
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       requestBody:
@@ -1902,6 +2001,11 @@ components:
       in: path
       required: true
       schema: {$ref: '#/components/schemas/Id'}
+    TemplateId:
+      name: template_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
     ChatId:
       name: chat_id
       in: path
@@ -2608,6 +2712,82 @@ components:
               author: {type: string}
               timestamp: {type: string, format: date-time}
               subject: {type: string}
+    TeamTemplate:
+      type: object
+      additionalProperties: false
+      required: [template_id, name, saved_from, created_at, updated_at, lead_agent_id, agents]
+      properties:
+        template_id: {$ref: '#/components/schemas/Id'}
+        name: {type: string, minLength: 1, maxLength: 80}
+        saved_from: {type: string, description: Name of the project it was saved from.}
+        created_at: {$ref: '#/components/schemas/Timestamp'}
+        updated_at: {$ref: '#/components/schemas/Timestamp'}
+        lead_agent_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        agents:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, role, harness, model, effort, connection]
+            properties:
+              id: {$ref: '#/components/schemas/Id'}
+              name: {type: string}
+              role: {type: string}
+              harness: {type: string, enum: [claude, codex, agy, opencode, gemini, relay]}
+              model: {type: string}
+              effort: {type: [string, 'null']}
+              connection:
+                description: The preferred one, by name and ID and never with a key. Null when MAS does not start the agent.
+                anyOf: [{$ref: '#/components/schemas/ConnectionRef'}, {type: 'null'}]
+    SaveTemplateRequest:
+      type: object
+      additionalProperties: false
+      required: [name, config]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80}
+        config: {$ref: '#/components/schemas/ProjectConfig'}
+        replace: {type: boolean, default: false, description: Take the place of the template with this name.}
+        renamed:
+          type: object
+          description: New agent ID to the one in the saved project.
+          maxProperties: 256
+          additionalProperties: {$ref: '#/components/schemas/Id'}
+    TemplateDraft:
+      type: object
+      additionalProperties: false
+      required: [template, config, folders, connections, warnings]
+      properties:
+        template: {$ref: '#/components/schemas/TeamTemplate'}
+        config: {$ref: '#/components/schemas/ProjectConfig'}
+        folders:
+          type: array
+          description: What the template says about folders and files, in the order of the team. That everybody reads the project folder is left out.
+          items:
+            type: object
+            additionalProperties: false
+            required: [agent_id, use, path, problem]
+            properties:
+              agent_id: {$ref: '#/components/schemas/Id'}
+              use: {type: string, enum: [edits, reads, works_in, log, instructions]}
+              path: {type: string, description: Below the project folder. It never holds the place of the old project.}
+              problem:
+                type: [string, 'null']
+                enum: [missing, outside, link, protected, null]
+                description: |
+                  Null when it is in the configuration. missing: not in this folder. outside: it was not below the
+                  folder of the old project. link: here it is a link. protected: it would cover a protected path or a log.
+        connections:
+          type: array
+          description: For each agent that MAS starts, the connection of the template and why it cannot be used, if so.
+          items:
+            type: object
+            additionalProperties: false
+            required: [agent_id, connection, problem]
+            properties:
+              agent_id: {$ref: '#/components/schemas/Id'}
+              connection: {$ref: '#/components/schemas/ConnectionRef'}
+              problem: {type: [string, 'null'], maxLength: 2000}
+        warnings: {type: array, items: {type: string}}
     ProjectLead:
       type: object
       additionalProperties: false

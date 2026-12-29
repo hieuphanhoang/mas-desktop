@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QuickTaskPage } from "./QuickTaskPage";
 import { ProjectsPage } from "./ProjectsPage";
 import { resetSession } from "../api/client";
-import { Wrap, fail, mockFetch, reply, session, type Handler } from "../test/mockApi";
+import { Wrap, connections, fail, mockFetch, reply, session, type Handler } from "../test/mockApi";
 
 beforeEach(() => { resetSession(); sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -67,6 +67,9 @@ function open(over: Record<string, Handler> = {}) {
   const calls = mockFetch({
     "GET /api/v1/session": session,
     "GET /api/v1/capabilities": () => capabilities,
+    "GET /api/v1/projects": () => ({ items: [], next_cursor: null }),
+    "GET /api/v1/connections": () => connections(),
+    "GET /api/v1/templates": () => ({ items: [] }),
     [R.inspect]: () => reply(200, inspection()),
     [R.register]: (_u, init) => { registered = JSON.parse(String(init!.body)); return reply(201, record(registered), { ETag: '"r1"' }); },
     [R.lead]: (_u, init) => ({ agent_id: JSON.parse(String(init!.body)).agent_id, name: "x", chosen: true, problem: null }),

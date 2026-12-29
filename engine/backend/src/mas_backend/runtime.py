@@ -230,17 +230,19 @@ class Runtime:
         """Change what pays for an agent. A session never moves to another connection."""
         _, agent = self.agent(project_id, agent_id)
         status = self.status(project_id, agent_id)
-        if connection_id != self.connections.chosen(project_id, agent):
+        moves = connection_id != self.connections.chosen(project_id, agent)
+        if moves or start_new_session and status["session_id"]:
             if (status["active_run_id"] or status["state"] in ("starting", "busy", "stopping", "unknown")
                     or self.windows.reason(project_id, agent_id)):
                 raise Problem(409, "agent_busy", "This agent is working or its terminal is open. Change the connection when it is idle.")
-            self.connections.choose(project_id, agent, connection_id)
+            if moves:
+                self.connections.choose(project_id, agent, connection_id)
             if status["session_id"]:
                 if not start_new_session:
                     raise Problem(409, "new_session_needed", "This agent has a session with its present connection. "
                                   "With another connection it starts a new one and does not remember the old conversation.")
                 status.update(session_id=None, session_generation=(status["session_generation"] or 0) + 1, state="offline",
-                              reason="Connection changed. The next run starts a new session.")
+                              reason=("Connection changed. " if moves else "") + "The next run starts a new session.")
             self.save_status(project_id, status)
         return next(view for view in self.views(project_id)["items"] if view["config"]["id"] == agent_id)
 

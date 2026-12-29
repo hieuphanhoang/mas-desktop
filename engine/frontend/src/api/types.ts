@@ -74,6 +74,10 @@ export type CreateConnectionRequest = S["CreateConnectionRequest"];
 export type UpdateConnectionRequest = S["UpdateConnectionRequest"];
 export type AgentConnection = S["AgentConnection"];
 
+// Saved teams (contract 0.11.0)
+export type TeamTemplate = S["TeamTemplate"];
+export type TemplateDraft = Omit<S["TemplateDraft"], "config"> & { config: ProjectConfig };
+
 // The lead, and work that needs the Owner (contract 0.11.0)
 export type ProjectLead = S["ProjectLead"];
 export type ThreadAcceptance = S["ThreadAcceptance"];

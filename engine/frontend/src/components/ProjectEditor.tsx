@@ -15,6 +15,7 @@ import {
   withHarness,
 } from "../lib/projectConfig";
 import { CodexNetworkGuard } from "./CodexNetworkGuard";
+import { SaveTemplate } from "./SaveTemplate";
 import { ErrorNote, Pill } from "./ui";
 
 type Tab = "general" | "folders" | "levels" | "agents" | "calls" | "json";
@@ -40,6 +41,9 @@ export function ProjectEditor({ initial, onSave, onCancel, saving, error }: {
   const [tab, setTab] = useState<Tab>("agents");
   const [json, setJson] = useState<string | null>(null);
   const [jsonError, setJsonError] = useState<string | null>(null);
+  const [asTemplate, setAsTemplate] = useState(false);
+  /** A changed agent ID with the one of the saved project, where its lead and connection are kept. */
+  const [renamed, setRenamed] = useState<Record<string, string>>({});
   const hints = useMemo(() => computeHints(normalize(cfg)), [cfg]);
   const set = (patch: Partial<ProjectConfig>) => setCfg((c) => ({ ...c, ...patch }));
 
@@ -52,13 +56,12 @@ export function ProjectEditor({ initial, onSave, onCancel, saving, error }: {
     setTab(t);
   };
 
-  const save = () => {
-    let next = cfg;
-    if (tab === "json" && json !== null) {
-      try { next = JSON.parse(json) as ProjectConfig; } catch (e) { setJsonError((e as Error).message); return; }
-    }
-    onSave(normalize(next));
+  /** The team with every edit, or null while the JSON cannot be read. */
+  const edited = (): ProjectConfig | null => {
+    if (tab !== "json" || json === null) return normalize(cfg);
+    try { return normalize(JSON.parse(json) as ProjectConfig); } catch (e) { setJsonError((e as Error).message); return null; }
   };
+  const save = () => { const next = edited(); if (next) onSave(next); };
 
   return (
     <div className="editor-shell panel">
@@ -73,7 +76,7 @@ export function ProjectEditor({ initial, onSave, onCancel, saving, error }: {
       {tab === "general" && <General cfg={cfg} set={set} />}
       {tab === "folders" && <Folders cfg={cfg} set={set} />}
       {tab === "levels" && <Levels cfg={cfg} set={set} />}
-      {tab === "agents" && <Agents cfg={cfg} set={set} />}
+      {tab === "agents" && <Agents cfg={cfg} set={set} onRename={(from, to) => setRenamed(({ [from]: old = from, ...rest }) => ({ ...rest, ...(old !== to && { [to]: old }) }))} />}
       {tab === "calls" && <Calls cfg={cfg} set={set} />}
       {tab === "json" && (
         <div className="form">
@@ -90,9 +93,11 @@ export function ProjectEditor({ initial, onSave, onCancel, saving, error }: {
         </details>
       )}
       <ErrorNote error={error} />
+      {asTemplate && <SaveTemplate suggested={`${initial.project.name} team`.slice(0, 80)} team={edited} renamed={renamed} onClose={() => setAsTemplate(false)} />}
       <div className="row">
         <button type="button" className="btn btn--primary" onClick={save} disabled={saving}>Save draft</button>
         <button type="button" className="btn" onClick={onCancel}>Cancel</button>
+        {cfg.agents.length > 0 && !asTemplate && <button type="button" className="btn" onClick={() => setAsTemplate(true)}>Save as template</button>}
         <span className="muted small">Saving stores a draft revision only. Files are written after preview and apply.</span>
       </div>
     </div>
@@ -214,7 +219,7 @@ function Levels({ cfg, set }: Sec) {
   );
 }
 
-function Agents({ cfg, set }: Sec) {
+function Agents({ cfg, set, onRename }: Sec & { onRename: (from: string, to: string) => void }) {
   const [open, setOpen] = useState<string | null>(cfg.agents[0]?.id ?? null);
   const caps = useCapabilities();
   const replace = (id: string, a: AgentConfig) => {
@@ -225,6 +230,7 @@ function Agents({ cfg, set }: Sec) {
       agents: agents.map((x) => (x.sponsor_agent_id ? { ...x, sponsor_agent_id: ren(x.sponsor_agent_id) } : x)),
       call_policy: { ...cfg.call_policy, allowed_edges: cfg.call_policy.allowed_edges.map((e) => ({ from_agent_id: ren(e.from_agent_id), to_agent_id: ren(e.to_agent_id) })) },
     });
+    if (a.id !== id) onRename(id, a.id);
     if (open === id) setOpen(a.id);
   };
   const remove = (id: string) => {

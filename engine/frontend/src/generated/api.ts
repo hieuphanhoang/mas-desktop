@@ -352,6 +352,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The teams that the Owner saved
+         * @description By name. A template holds no key, session, conversation, permission or
+         *     absolute folder.
+         */
+        get: operations["listTemplates"];
+        put?: never;
+        /**
+         * Save a team for other projects
+         * @description Takes the configuration as the editor shows it, saved or not. Its
+         *     project.id names the registered project whose lead and connections are
+         *     noted. Kept are roles, levels, who may call whom, the lead, models,
+         *     efforts, folders inside the project and the preferred connection by its
+         *     name and ID. Everything else stays behind: folders outside the project,
+         *     permissions, limits, sessions, conversations and MCP servers. For an
+         *     agent whose ID was changed in the editor, renamed says which ID the saved
+         *     project knows it by. 409 name_taken unless replace is true, 409
+         *     too_many_templates at 100.
+         */
+        post: operations["saveTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: components["parameters"]["TemplateId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a saved team
+         * @description Projects that were set up with it keep their team.
+         */
+        delete: operations["deleteTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/templates/{template_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: components["parameters"]["TemplateId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fit a saved team to a folder
+         * @description Owner-only inspection, like inspectFolder: nothing is registered or
+         *     written. Only folders below the given root come into the configuration.
+         *     An assignment that has no place there is left out and named in folders,
+         *     with the reason. Permissions are those of a new team. Use a new key to
+         *     look at the folder again.
+         */
+        post: operations["draftFromTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/suggest-roster": {
         parameters: {
             query?: never;
@@ -846,6 +927,7 @@ export interface paths {
          *     connection's agent_harnesses do not hold the agent's type. A conversation
          *     begun with one login is not continued with another: an agent that has a
          *     session needs start_new_session: true, otherwise 409 new_session_needed.
+         *     With start_new_session it starts a new one also when the connection stays.
          *     409 agent_busy while it works, waits in an Owner terminal or is unknown.
          */
         put: operations["setAgentConnection"];
@@ -2123,6 +2205,64 @@ export interface components {
                 subject: string;
             }[];
         };
+        TeamTemplate: {
+            template_id: components["schemas"]["Id"];
+            name: string;
+            /** @description Name of the project it was saved from. */
+            saved_from: string;
+            created_at: components["schemas"]["Timestamp"];
+            updated_at: components["schemas"]["Timestamp"];
+            lead_agent_id: components["schemas"]["Id"] | null;
+            agents: {
+                id: components["schemas"]["Id"];
+                name: string;
+                role: string;
+                /** @enum {string} */
+                harness: "claude" | "codex" | "agy" | "opencode" | "gemini" | "relay";
+                model: string;
+                effort: string | null;
+                /** @description The preferred one, by name and ID and never with a key. Null when MAS does not start the agent. */
+                connection: components["schemas"]["ConnectionRef"] | null;
+            }[];
+        };
+        SaveTemplateRequest: {
+            name: string;
+            config: components["schemas"]["project.schema"];
+            /**
+             * @description Take the place of the template with this name.
+             * @default false
+             */
+            replace: boolean;
+            /** @description New agent ID to the one in the saved project. */
+            renamed?: {
+                [key: string]: components["schemas"]["Id"];
+            };
+        };
+        TemplateDraft: {
+            template: components["schemas"]["TeamTemplate"];
+            config: components["schemas"]["project.schema"];
+            /** @description What the template says about folders and files, in the order of the team. That everybody reads the project folder is left out. */
+            folders: {
+                agent_id: components["schemas"]["Id"];
+                /** @enum {string} */
+                use: "edits" | "reads" | "works_in" | "log" | "instructions";
+                /** @description Below the project folder. It never holds the place of the old project. */
+                path: string;
+                /**
+                 * @description Null when it is in the configuration. missing: not in this folder. outside: it was not below the
+                 *     folder of the old project. link: here it is a link. protected: it would cover a protected path or a log.
+                 * @enum {string|null}
+                 */
+                problem: "missing" | "outside" | "link" | "protected" | null;
+            }[];
+            /** @description For each agent that MAS starts, the connection of the template and why it cannot be used, if so. */
+            connections: {
+                agent_id: components["schemas"]["Id"];
+                connection: components["schemas"]["ConnectionRef"];
+                problem: string | null;
+            }[];
+            warnings: string[];
+        };
         ProjectLead: {
             /** @description Null when nobody can get a request. */
             agent_id: components["schemas"]["Id"] | null;
@@ -3114,6 +3254,7 @@ export interface components {
         LogId: components["schemas"]["Id"];
         ThreadId: string;
         ConnectionId: components["schemas"]["Id"];
+        TemplateId: components["schemas"]["Id"];
         ChatId: components["schemas"]["Id"];
         MessageId: components["schemas"]["Id"];
         McpServerId: components["schemas"]["Id"];
@@ -3601,6 +3742,116 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpenedFolder"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every saved team, 100 at most. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["TeamTemplate"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    saveTemplate: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description The saved team. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamTemplate"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteTemplate: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                template_id: components["parameters"]["TemplateId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        template_id: components["schemas"]["Id"];
+                        /** @constant */
+                        deleted: true;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    draftFromTemplate: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                template_id: components["parameters"]["TemplateId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    root: components["schemas"]["LocalRoot"];
+                };
+            };
+        };
+        responses: {
+            /** @description A configuration to review, and what is different here. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateDraft"];
                 };
             };
             default: components["responses"]["Error"];

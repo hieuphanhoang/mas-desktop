@@ -17,6 +17,7 @@ CHAT_SIGN_INS = ("claude", "codex", "agy")
 # Agent types that can run with a key of each provider. List a combination only once it is tested.
 KEY_HARNESSES = dict(anthropic=("claude", "opencode"), openai=("codex", "opencode"),
                      google=("agy", "opencode"), openai_compatible=("opencode",))
+DELETED = "Deleted connection"
 PROVIDERS = dict(anthropic="Anthropic", openai="OpenAI", google="Google Gemini", openai_compatible="OpenAI-compatible")
 
 
@@ -230,7 +231,7 @@ class Connections:
         try:
             value = self.find(connection_id)
         except Problem:
-            return dict(connection_id=connection_id, name="Deleted connection", kind="api_key",
+            return dict(connection_id=connection_id, name=DELETED, kind="api_key",
                         problem="The connection of this agent was deleted. Choose another one.")
         problem = self.misfit(value, agent)
         return dict(connection_id=connection_id, name=value["name"], kind=value["kind"],

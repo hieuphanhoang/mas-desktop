@@ -1,14 +1,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useChatConnections, useModels, type Chat, type Connection } from "../../../api/chats";
+import { useChatConnections, useModels, type Chat } from "../../../api/chats";
+import { billing } from "../../../lib/connections";
 import { Button, ErrorNote } from "../../ui";
 import { takeFocus, useChatView } from "./chatState";
 
 export interface Choice { connection_id: string; model: string; effort: string | null; read_files: boolean }
-
-/** What pays for the answers of a connection, in words. */
-export const billing = ({ kind, key_hint }: Pick<Connection, "kind" | "key_hint">) =>
-  kind === "sign_in" ? "Subscription" : key_hint === null ? "Own address, without a key" : "API key, billed by the provider";
 
 const MODEL = /^[^\s-]\S{0,199}$/;
 const OTHER = " other"; // no model name starts with a space
