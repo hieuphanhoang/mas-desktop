@@ -105,7 +105,7 @@ export function LeadRequest({ projectId, start = "" }: { projectId: string; star
       <ErrorNote error={message.error} />
       {doubt === "unanswered" && <div className="note note--warn small">No answer arrived. Checking repeats the identical request, which is never written twice.</div>}
       {doubt === "uncertain" && (
-        <div className="note note--bad small">MAS cannot tell whether your request was written, so it will not send it again. Look in <Link to={`/threads/${projectId}`}>the threads</Link> first.</div>
+        <div className="note note--bad small">Your request may be in a thread already, so MAS does not send it again. Look in <Link to={`/threads/${projectId}`}>the threads</Link> first.</div>
       )}
       <div className="row">
         <Button variant="primary" disabled={!!block || message.isPending || doubt === "uncertain" || !text.trim()}>{doubt === "unanswered" ? "Check delivery" : `Send to ${a.config.name}`}</Button>

@@ -170,12 +170,12 @@ test("a login that opencode keeps can be a key, so the check does not promise a 
   expect(item.getByText("Logins stored in opencode. They can be a subscription, or a key whose provider bills every run.")).toBeInTheDocument();
 });
 
-test("without a team nothing can be scheduled, but what was scheduled before can still be deleted", async () => {
+test("without a lead nothing can be scheduled, but what was scheduled before can still be deleted", async () => {
   const nobody = { agent_id: null, name: null, harness: null, model: null, effort: null, connection: null, notes: [], problem: "no_lead" };
   const record = { ...projectRecord(), config: { ...projectRecord().config, agents: [], call_policy: { mode: "manual", max_parallel: 1 } } };
   const none = { "GET /api/v1/projects/p": () => record, "GET /api/v1/projects/p/agents": () => ({ items: [], event_cursor: "0" }) };
   open("/projects/p", [], none, nobody);
-  expect(await screen.findByText(/there is nobody to send requests to/)).toBeInTheDocument();
+  expect(await screen.findByText("This project has no lead that can get requests.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Schedule a request" })).toBeNull();
   cleanup();
   resetSession();
@@ -183,7 +183,7 @@ test("without a team nothing can be scheduled, but what was scheduled before can
   const item = await card();
   fireEvent.click(item.getByRole("button", { name: "Delete" }));
   fireEvent.click(item.getByRole("button", { name: "Delete schedule" }));
-  expect(await screen.findByText(/there is nobody to send requests to/)).toBeInTheDocument();
+  expect(await screen.findByText("This project has no lead that can get requests.")).toBeInTheDocument();
 });
 
 test("what cannot run now cannot be enabled, and the reason is there", async () => {

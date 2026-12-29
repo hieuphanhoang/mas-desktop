@@ -182,7 +182,7 @@ export function SchedulesPanel({ projectId }: { projectId: string }) {
   if (!q.data) return q.error ? <ErrorNote error={q.error} /> : <Loading />;
   const { items, setup, time_zone: zone, max_schedules: most } = q.data;
   // What was scheduled for a team that is gone can still be paused and deleted.
-  if (!setup.agent_id && !items.length) return <Empty>No member of this project has a log, so there is nobody to send requests to.</Empty>;
+  if (!setup.agent_id && !items.length) return <Empty>{reasonText(setup.problem)}</Empty>;
   return (
     <div className="form">
       <div className="muted small">

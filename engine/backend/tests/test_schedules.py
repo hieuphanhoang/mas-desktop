@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mas_backend.common import Problem, utcnow
-from mas_backend.schedules import MOST, next_time, title_of
+from mas_backend.schedules import MOST, Schedules, next_time, title_of
 
 from conftest import mutate
 from test_api import contract_response
@@ -64,7 +64,15 @@ def test_the_title_is_one_short_line():
 
 
 @pytest.fixture
-def clocked(live, keys):  # noqa: F811
+def still(monkeypatch):
+    """MAS looks only when the test says so, and never at the real clock."""
+    async def run(self):
+        pass
+    monkeypatch.setattr(Schedules, "run", run)
+
+
+@pytest.fixture
+def clocked(still, live, keys):  # noqa: F811
     """A project whose lead Fable is idle, and a clock that the test moves. It starts tomorrow at noon, UTC."""
     client, app, config = live
     app.state.runtime.connections.keys = keys
@@ -75,8 +83,7 @@ class Clock:
     def __init__(self, schedules, at=None):
         self.schedules = schedules
         self.at = at or (utcnow() + DAY).replace(hour=12, minute=0, second=0, microsecond=0)
-        schedules.since = schedules.looked = self.at
-        schedules.clock = lambda: self.at
+        schedules.since, schedules.looked, schedules.clock = self.at, None, lambda: self.at
 
     def to(self, at, look=True):
         """Then MAS looks, as it does every second."""
@@ -135,7 +142,7 @@ def service(client):
     return response.json()
 
 
-def test_release_check_one_request_for_a_planned_time_and_one_missed_run(start, config):  # noqa: F811
+def test_release_check_one_request_for_a_planned_time_and_one_missed_run(still, start, config):  # noqa: F811
     client, app = start()
     set_up(client, config)
     clock = Clock(app.state.runtime.schedules)
@@ -186,6 +193,15 @@ def test_release_check_one_request_for_a_planned_time_and_one_missed_run(start, 
     now = done(client, entry["schedule"], "run")  # the Owner decides to run it
     assert now["last_run"]["planned_at"] is None and len(sent(client)) == 3
     assert not [e for e in attention(client) if e["kind"] == "run_missed"]
+
+
+def test_mas_looks_by_itself(live):  # noqa: F811
+    client, app, _ = live
+    planned = done(client, add(client), "enable")["next_run_at"]
+    schedules, at = app.state.runtime.schedules, datetime.fromisoformat(planned)
+    schedules.since, schedules.clock = at - DAY, lambda: at
+    poll(client, P + "/calls", lambda answer: len(answer["items"]) == 1, 5)
+    assert one(client)["last_run"]["planned_at"] == planned
 
 
 def test_a_computer_that_slept_through_the_time_gives_one_missed_run(clocked):
@@ -239,6 +255,52 @@ def test_a_clock_that_was_ahead_for_a_while_does_not_silence_a_schedule(clocked)
     assert len(sent(client)) == 2 and one(client)["last_run"]["planned_at"] == written(planned + DAY)
 
 
+@pytest.mark.parametrize("closed", [False, True])
+def test_after_a_wrong_clock_a_missed_time_is_still_told_but_never_twice(clocked, closed):
+    client, app, _, clock = clocked
+    first = datetime.fromisoformat(done(client, add(client), "enable")["next_run_at"])
+    right = clock.at
+    clock.to(first + 2 * DAY + timedelta(hours=1))
+    dismiss(client, attention(client)[0])
+    if closed:  # the clock is put right while MAS is closed
+        clock = Clock(app.state.runtime.schedules, right)
+    clock.to(right)
+    assert one(client)["next_run_at"] == written(first) and not attention(client)
+    clock.to(first + timedelta(hours=1))  # the computer really slept
+    (entry,) = attention(client)
+    assert (entry["kind"], entry["since"]) == ("run_missed", written(first))
+    dismiss(client, entry)
+    clock.to(first + 2 * DAY + timedelta(hours=1))  # this time was told before
+    assert not attention(client) and not sent(client)
+
+
+def test_enabled_right_after_its_time_a_schedule_waits_for_the_next_one(clocked):
+    client, _, _, clock = clocked
+    planned = datetime.fromisoformat(add(client)["next_run_at"])
+    clock.to(planned - SECOND / 5)
+    clock.to(planned + SECOND / 5, look=False)
+    assert done(client, one(client), "enable")["next_run_at"] == written(planned + DAY)
+    clock.to(planned + SECOND)
+    assert not sent(client)
+
+
+@pytest.mark.parametrize("how", ["by hand", "not queued"])
+def test_a_time_that_has_its_request_gets_no_second_one(clocked, monkeypatch, how):
+    client, app, _, clock = clocked
+    planned = datetime.fromisoformat(done(client, add(client), "enable")["next_run_at"])
+    if how == "by hand":  # the Owner makes up for a missed time
+        clock.to(planned + timedelta(hours=1))
+        ended(client, done(client, one(client), "run")["last_run"]["delivery"])
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(app.state.runtime, "enqueue", refuse)
+            clock.to(planned)
+    before = len(sent(client))
+    clock.to(planned - SECOND)  # the clock is set back
+    clock.to(planned)
+    assert len(sent(client)) == before and one(client)["next_run_at"] == written(planned + DAY)
+
+
 def test_a_clock_that_is_set_back_after_the_start_makes_no_missed_run(clocked):
     client, _, _, clock = clocked  # MAS started at noon
     clock.to(clock.at - timedelta(hours=11))
@@ -273,12 +335,13 @@ def test_a_request_in_the_hour_that_a_clock_change_repeats(clocked, monkeypatch)
     assert len(sent(client)) == 2
 
 
+def refuse(*args, **more):
+    raise Problem(409, "made_up", "Made up.")
+
+
 def test_a_request_that_cannot_be_queued_does_not_block_the_log(clocked, monkeypatch):
     client, app, _, clock = clocked
     schedule = done(client, add(client), "enable")
-
-    def refuse(*args, **more):
-        raise Problem(409, "made_up", "Made up.")
     with monkeypatch.context() as patch:
         patch.setattr(app.state.runtime, "enqueue", refuse)
         clock.to(schedule["next_run_at"])
@@ -462,7 +525,7 @@ def test_an_error_of_mas_is_told_and_does_not_end_the_schedule(clocked, monkeypa
     assert len(sent(client)) == 1 and not [e for e in attention(client) if e["kind"] == "run_missed"]
 
 
-def test_a_crash_while_sending_never_sends_twice(start, config, monkeypatch):  # noqa: F811
+def test_a_crash_while_sending_never_sends_twice(still, start, config, monkeypatch):  # noqa: F811
     client, app = start()
     set_up(client, config)
     clock = Clock(app.state.runtime.schedules)
@@ -475,7 +538,6 @@ def test_a_crash_while_sending_never_sends_twice(start, config, monkeypatch):  #
         raise PowerCut
     monkeypatch.setattr(clock.schedules, "save", cut)
     clock.at = datetime.fromisoformat(planned)
-    app.state.runtime.schedule_task.get_loop().call_soon_threadsafe(app.state.runtime.schedule_task.cancel)  # only the test looks
     with pytest.raises(PowerCut):
         clock.schedules.look()
     app.state.store.db.rollback()  # what a process that is gone never stored

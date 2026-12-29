@@ -116,7 +116,7 @@ test("an answer that never came is checked with the identical request, and never
   await screen.findByText(/No answer arrived/);
   expect(box()).toBeDisabled();
   click("Check delivery");
-  await screen.findByText(/will not send it again/);
+  await screen.findByText(/does not send it again/);
   const [first, second] = to(SEND);
   expect(second.body).toEqual(first.body);
   expect(second.headers.get("Idempotency-Key")).toBe(first.headers.get("Idempotency-Key"));
