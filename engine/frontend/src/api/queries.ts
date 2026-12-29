@@ -57,6 +57,8 @@ import type {
   ThreadDocument,
   ThreadRef,
   UpdateConnectionRequest,
+  UsagePeriod,
+  UsageReport,
   VcsCommits,
   VcsDiff,
   VcsStatus,
@@ -70,6 +72,7 @@ export const keys = {
   capabilities: ["capabilities"] as const,
   connections: ["connections"] as const,
   connectionStatus: (id: string) => ["connection-status", id] as const,
+  usage: (period: UsagePeriod) => ["usage", period] as const,
   projects: ["projects"] as const,
   templates: ["templates"] as const,
   project: (id: string) => ["project", id] as const,
@@ -102,6 +105,10 @@ const connection = (id: string) => `/connections/${enc(id)}`;
 /** For a sign-in the engine asks the CLI itself, which takes a second or two. */
 export const useConnectionStatus = (id: string) =>
   useQuery({ queryKey: keys.connectionStatus(id), queryFn: async () => (await get<ConnectionStatus>(`${connection(id)}/status`)).data, staleTime: 60_000 });
+
+/** What runs and answers used. It grows while agents work, so an open page asks again. */
+export const useUsage = (period: UsagePeriod) =>
+  useQuery({ queryKey: keys.usage(period), queryFn: async () => (await get<UsageReport>(`/usage?period=${period}`)).data, refetchInterval: 15_000 });
 
 export const useProjects = () =>
   useQuery({ queryKey: keys.projects, queryFn: async () => (await get<ProjectList>("/projects?limit=100")).data });

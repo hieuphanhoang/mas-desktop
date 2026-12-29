@@ -22,7 +22,7 @@ from .adapters import HARNESSES, Outcome, Request, installed_adapters, uv_cache
 from .cli_versions import CliVersions
 from .platform.base import ProcessInspector, TerminalBackend, UncertainLaunch
 from .platform.inspector import ExternalSessions, LIVE as LIVE_SESSION
-from . import notes, resume_window
+from . import notes, resume_window, usage
 
 TERMINAL = {"completed", "failed", "cancelled"}
 # The run did not start because of its login. Its queue waits, so the other work is not lost too.
@@ -224,7 +224,10 @@ class Runtime:
 
     def session_hold(self, record, agent, status):
         cwd = next(f["path"] for f in record["config"]["folders"] if f["id"] == agent["cwd_folder_id"])
-        return self.external_reason(agent["harness"], status["session_id"], cwd)
+        held = self.external_reason(agent["harness"], status["session_id"], cwd)
+        if held == LIVE_SESSION:
+            usage.forget_session(self.store, status["session_id"])
+        return held
 
     def choose_connection(self, project_id, agent_id, connection_id, start_new_session):
         """Change what pays for an agent. A session never moves to another connection."""
@@ -270,6 +273,7 @@ class Runtime:
         request = ready()
         args, env = await resume_window.arguments(adapter, request)
         ready()  # a run may have started meanwhile
+        usage.forget_session(self.store, request.session_id)  # also if it stays unknown whether the window opened
         try:
             receipt = await self.windows.open(project_id, agent_id, args, env, adapter.folder(request))
         except (UncertainLaunch, asyncio.CancelledError) as error:
@@ -282,6 +286,12 @@ class Runtime:
             raise Problem(409, "uncertain", status["reason"]) from error
         self.refresh_window_reason(project_id, agent_id)
         return receipt
+
+    def meter(self, harness):
+        """What tells afterwards what a run or an answer of this CLI used itself. To be made before the start: a CLI that updates
+        itself meanwhile is a new version, which MAS has not tested yet."""
+        counts = self.versions.counts(harness) if self.versions else "run"
+        return lambda request, result: usage.settle(self.store, counts, request, result)
 
     def request(self, record, agent, session_id):
         """How this agent is started, for a run and for the Owner's terminal alike."""
@@ -1005,6 +1015,9 @@ class Runtime:
                     finished_at=None,
                     exit_code=None,
                     connection=self.connections.ref(self.connections.chosen(project_id, agent)),
+                    model=agent["model"],
+                    effort=agent.get("effort"),
+                    usage=None,
                 )
                 self.store.put("run", run_id, run)
                 # Retain the hash only. A real adapter will receive the secret via
@@ -1247,7 +1260,7 @@ class Runtime:
                     self.store.put("output", run_id, captured)
                     self.store.db.commit()
 
-            request = self.request(record, agent, status["session_id"])
+            request, settle = self.request(record, agent, status["session_id"]), self.meter(agent["harness"])
             result = await self.adapters[agent["harness"]].run(
                 request,
                 prompt=prompt,
@@ -1268,6 +1281,7 @@ class Runtime:
                     MAS_LOG_ID=delivery["thread_ref"]["log_id"] if delivery["thread_ref"] else "",
                 ),
             )
+            result.usage = settle(request, result)
         except asyncio.CancelledError:
             result = Outcome(None, status["session_id"], "cancelled", cancelled=True)
         except Problem as error:
@@ -1300,7 +1314,9 @@ class Runtime:
             if result.uncertain
             else "cancelled" if cancelled else "failed" if failed else "succeeded"
         )
-        run.update(state=outcome, finished_at=stamp(), exit_code=result.exit_code)
+        run.update(state=outcome, finished_at=stamp(), exit_code=result.exit_code, usage=result.usage)
+        if result.model:
+            run["model"] = result.model[:200]
         self.store.put("run", run_id, run)
         observed = False
         reference = delivery["thread_ref"]

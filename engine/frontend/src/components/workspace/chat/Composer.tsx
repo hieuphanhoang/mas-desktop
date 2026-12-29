@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAsk, useStopAnswer, type ChatDocument, type ChatMessage, type Question } from "../../../api/chats";
 import { ApiError, idempotencyKey } from "../../../api/client";
 import { baseName, dirName } from "../../../lib/fileFacts";
+import { count } from "../../../lib/usage";
 import { Icon } from "../../icons";
 import { Button, ErrorNote } from "../../ui";
 import { Dialog } from "../Dialog";
@@ -11,7 +12,6 @@ import { ChatIcon } from "./icons";
 
 const questionOf = (draft: Draft) => compose(draft.text, draft.attachments.map(partOf));
 const same = (a: Question, b: Question) => JSON.stringify(a) === JSON.stringify(b);
-const count = (n: number) => n.toLocaleString("en-US");
 const isSettled = (e: unknown) => e instanceof ApiError && e.status < 500 && e.code !== "operation_in_progress" && e.code !== "uncertain";
 
 /** The question that is being written, with what was added from files. */

@@ -102,6 +102,14 @@ if record_path:
         stream.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
+def codex_total(read, cached, written):
+    """Like Codex 0.180: a continued session reports its total since it began, not the last turn."""
+    turns = 1
+    for line in Path(record_path).read_text(encoding="utf-8").splitlines() if record_path else ():
+        turns = turns + 1 if "resume" in json.loads(line)["argv"] else 1
+    return dict(input_tokens=read * turns, cached_input_tokens=cached * turns, cache_write_input_tokens=0, output_tokens=written * turns)
+
+
 def emit(value):
     raw = (json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8")
     if scenario == "unicode":
@@ -116,7 +124,7 @@ def emit(value):
 if scenario == "mismatch":
     session = "ses_other456" if harness == "opencode" else "22222222-2222-4222-8222-222222222222"
 emit(
-    dict(type="system", subtype="init", session_id=session)
+    dict(type="system", subtype="init", session_id=session, model="fake-model-1")
     if harness == "claude"
     else dict(type="step_start", sessionID=session, part=dict(type="step-start"))
     if harness == "opencode"
@@ -124,6 +132,11 @@ emit(
 )
 if scenario == "crash":
     raise SystemExit(7)
+if harness == "claude" and "ANTHROPIC_API_KEY" not in os.environ:
+    hour = int(time.time()) // 3600 * 3600
+    emit(dict(type="rate_limit_event", session_id=session, rate_limit_info=dict(
+        status="allowed", resetsAt=hour + 7200, rateLimitType="five_hour", isUsingOverage=False,
+        unifiedWindows=dict(five_hour=dict(utilization=0.09, resetsAt=hour + 7200), seven_day=dict(utilization=0.155, resetsAt=hour + 7200 * 40)))))
 if scenario in ("sleep", "child"):
     time.sleep(20)
 if scenario == "malformed":
@@ -180,7 +193,7 @@ if scenario in ("chat", "gone", "limit"):
         emit(dict(type="error", message="Reconnecting... 1/5"))
         time.sleep(float(option("--pause", "0")))
         emit(dict(type="item.completed", item=dict(id="item_2", type="agent_message", text="It is in main.c:1.")))
-        emit(dict(type="turn.completed", usage=dict(input_tokens=100, cached_input_tokens=80, output_tokens=20)))
+        emit(dict(type="turn.completed", usage=codex_total(100, 80, 20)))
     raise SystemExit(0)
 if harness == "opencode" and scenario == "tool_only":
     emit(dict(type="step_finish", sessionID=session, part=dict(reason="tool-calls")))
@@ -210,11 +223,14 @@ emit(
         subtype="error_during_execution" if scenario == "fail" else "success",
         is_error=scenario == "fail",
         result=option("--answer", "caf\u00e9"),
+        usage=dict(input_tokens=100, cache_creation_input_tokens=300, cache_read_input_tokens=600, output_tokens=70),
     )
     if harness == "claude"
     else dict(type="error", sessionID=session, error=dict(name="FakeProviderError"))
     if harness == "opencode" and scenario == "fail"
-    else dict(type="step_finish", sessionID=session, part=dict(reason="stop"))
+    else dict(type="step_finish", sessionID=session, part=dict(reason="stop", cost=0.01, tokens=dict(
+        total=1070, input=400, output=50, reasoning=20, cache=dict(write=0, read=600))))
     if harness == "opencode"
-    else dict(type="turn.failed" if scenario == "fail" else "turn.completed")
+    else dict(type="turn.failed") if scenario == "fail"
+    else dict(type="turn.completed", usage=codex_total(1000, 600, 70))
 )

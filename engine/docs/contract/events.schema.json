@@ -43,6 +43,21 @@
       },
       "description": "What pays: a CLI's own sign-in or a stored API key. In a run or an answer it is the connection as it was named when that started, also after the connection was renamed or deleted."
     },
+    "TokenUsage": {
+      "type": "object", "additionalProperties": false, "required": ["input_tokens", "output_tokens"],
+      "properties": {
+        "input_tokens": {"type": ["integer", "null"], "minimum": 0, "description": "Everything the model read in all requests, including the part that came from the provider's cache."},
+        "cached_input_tokens": {"type": ["integer", "null"], "minimum": 0, "description": "The part of input_tokens that came from the provider's cache. Absent before 0.11.0."},
+        "output_tokens": {"type": ["integer", "null"], "minimum": 0, "description": "Everything the model wrote, including its thinking."},
+        "charge": {"anyOf": [{"$ref": "#/$defs/Charge"}, {"type": "null"}], "description": "Only when the provider names it."}
+      },
+      "description": "What the CLI or the provider reported. null means that it did not say. MAS estimates nothing. A run or an answer that did not end well may have used more than this."
+    },
+    "Charge": {
+      "type": "object", "additionalProperties": false, "required": ["amount", "unit"],
+      "properties": {"amount": {"type": "number", "minimum": 0}, "unit": {"type": "string", "minLength": 1, "maxLength": 20, "description": "As the provider names it, for example credits."}},
+      "description": "What the provider said that it charged. MAS never calculates a price."
+    },
     "ThreadStatus": {"enum": ["open", "answered", "blocked", "closed", "withdrawn", "superseded"]},
     "AgentStatus": {
       "type": "object", "additionalProperties": false,
@@ -102,7 +117,10 @@
         "state": {"enum": ["running", "succeeded", "failed", "cancelled", "unknown"]},
         "started_at": {"$ref": "#/$defs/Timestamp"}, "finished_at": {"anyOf": [{"$ref": "#/$defs/Timestamp"}, {"type": "null"}]},
         "exit_code": {"type": ["integer", "null"]},
-        "connection": {"$ref": "#/$defs/ConnectionRef", "description": "The only login or key this run was given. Absent in runs before 0.9.0."}
+        "connection": {"$ref": "#/$defs/ConnectionRef", "description": "The only login or key this run was given. Absent in runs before 0.9.0."},
+        "model": {"type": ["string", "null"], "maxLength": 200, "description": "As the CLI named it; until then, or when it does not, the chosen one. Absent in runs before 0.11.0."},
+        "effort": {"type": ["string", "null"], "maxLength": 40, "description": "Absent in runs before 0.11.0."},
+        "usage": {"anyOf": [{"$ref": "#/$defs/TokenUsage"}, {"type": "null"}], "description": "null until the run ended, and when nothing was reported. Absent in runs before 0.11.0."}
       }
     },
     "StartedRun": {"allOf": [{"$ref": "#/$defs/Run"}, {"properties": {"state": {"const": "running"}, "finished_at": {"type": "null"}, "exit_code": {"type": "null"}}}]},

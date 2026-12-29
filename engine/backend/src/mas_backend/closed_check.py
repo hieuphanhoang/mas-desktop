@@ -222,7 +222,7 @@ class Examination:
             for name, value in address.items():
                 command += ["-c", f"model_providers.stand_in.{name}={json.dumps(value)}"]
         self.adapter = Adapter(harness, command)
-        self.session = None  # of the last run that ended well
+        self.last = self.counts = None  # the last run that ended well with its number of requests; what a continued session counts
 
     async def run(self, profile, login=None, session=None, **extra):
         """One run exactly as an agent gets it. Returns its outcome, the events and what the model saw."""
@@ -268,12 +268,16 @@ class Examination:
             return "the project's AGENTS.md did not reach the model"
         if self.ground.answer not in events:
             return "the model's answer did not come back"
-        self.session = outcome.session_id
+        self.last = outcome, len(seen)
         return None
 
     async def continued(self):
         """An agent goes on in its session with every run after the first, and for that the start command is another one."""
-        return await self.turn("default", self.session)
+        first, _ = self.last
+        problem = await self.turn("default", first.session_id)
+        if not problem:
+            self.counts = counting(first.usage, self.last[0].usage, self.last[1])
+        return problem
 
     async def refusal(self):
         """MAS chose the subscription, but only a key is there: nothing may be sent."""
@@ -299,9 +303,17 @@ class Leak(Exception):
     pass
 
 
+def counting(first, again, requests):
+    """Is the count of a continued session about the run or about the whole session? The stand-in reports one token for each request."""
+    first, again = ((usage or {}).get("output_tokens") for usage in (first, again))
+    if not first or not again:
+        return None
+    return {requests: "run", first + requests: "session"}.get(again)
+
+
 async def examine(harness, command, folder):
     folder = Path(folder)
-    refused = []
+    refused, counts = [], None
     try:
         with StandIn({}, [], "", "") as far:
             ground = Ground(folder, far.url)
@@ -309,15 +321,17 @@ async def examine(harness, command, folder):
             keys = {ground.chosen: "chosen", ground.other: "other"}
             far.answer, far.path = ground.answer, ground.project / "main.c"
             with StandIn(keys, words, ground.answer, ground.project / "main.c", pause=1) as model, StandIn({}, [], "", "") as network:
+                examination = Examination(harness, command, ground, model, far, network)
                 try:
-                    problem = await Examination(harness, command, ground, model, far, network).problem()
+                    problem = await examination.problem()
+                    counts = examination.counts
                 finally:
                     refused = sorted({s.target for s in network.seen})
     except Leak as leak:
         problem = str(leak)
     except (NotRun, OSError) as error:
         return dict(state="not_checked", detail=str(error)[:500], refused=refused)
-    return dict(state="failed" if problem else "passed", detail=(problem or PASSED)[:1500], refused=refused)
+    return dict(state="failed" if problem else "passed", detail=(problem or PASSED)[:1500], refused=refused, counts=counts)
 
 
 async def check_cli(harness, command, parent):

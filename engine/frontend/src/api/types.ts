@@ -73,6 +73,14 @@ export type ConnectionTest = S["ConnectionTest"];
 export type CreateConnectionRequest = S["CreateConnectionRequest"];
 export type UpdateConnectionRequest = S["UpdateConnectionRequest"];
 export type AgentConnection = S["AgentConnection"];
+export type ConnectionRef = S["ConnectionRef"];
+
+// What runs and answers used (contract 0.11.0)
+export type UsagePeriod = S["UsagePeriod"];
+export type UsageReport = S["UsageReport"];
+export type UsageItem = S["UsageItem"];
+export type Quota = S["Quota"];
+export type Charge = UsageItem["charges"][number];
 
 // Saved teams (contract 0.11.0)
 export type TeamTemplate = S["TeamTemplate"];

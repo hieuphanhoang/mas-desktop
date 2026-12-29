@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import type { AgentConnection, AttentionItem, Capabilities, Connection, VcsDiff, VcsFile, VcsStatus } from "../api/types";
+import type { AgentConnection, AttentionItem, Capabilities, Connection, UsageItem, VcsDiff, VcsFile, VcsStatus } from "../api/types";
 
 export type Handler = (url: URL, init?: RequestInit) => unknown;
 
@@ -102,6 +102,12 @@ export const connections = (...stored: Partial<Connection>[]): { items: Connecti
 };
 
 export const session =() => ({ csrf_token: "csrf-test", expires_at: "2026-10-30T00:00:00Z" });
+
+/** One answer of a chat with Claude that reported all its tokens and no charge. */
+export const usageItem = (over: Partial<UsageItem> = {}): UsageItem => ({
+  project_id: "p", project_name: "P", connection: { connection_id: "claude", name: "Claude subscription", kind: "sign_in" }, model: "opus",
+  runs: 0, chat_turns: 1, running: 0, complete: 1, input_tokens: 1000, cached_input_tokens: 600, cached_reported: 1, output_tokens: 70, charges: [], charged: 0, ...over,
+});
 
 /** A run of Alpha that ended without a reply in AGENT-001. */
 export const attentionItem = (over: Partial<AttentionItem> = {}): AttentionItem => ({

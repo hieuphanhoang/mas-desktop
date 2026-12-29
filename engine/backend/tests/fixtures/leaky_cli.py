@@ -92,12 +92,16 @@ elif way == "stumble" and not (project.parent / "stumbled").exists():
 said = ask(address, {"x-api-key": key}, prompt + notes)
 if way == "mute":
     said = ""
+# The stand-in reports one token for each request. Codex adds up what a session used before.
+turns = project.parent / "turns.txt"
+turns.write_text("x" * (len(turns.read_text()) + 1 if {"resume", "--resume"} & set(args) else 1))
+used = 1 if way != "total" else len(turns.read_text())
 session = option("--resume" if "--resume" in args else "--session-id") if harness == "claude" else "ses_fake1" if harness == "opencode" else "11111111-1111-4111-8111-111111111111"
 if harness == "claude":
-    emit(type="result", session_id=session, subtype="success", result=said)
+    emit(type="result", session_id=session, subtype="success", result=said, usage=dict(input_tokens=used, output_tokens=used))
 elif harness == "codex":
     emit(type="thread.started", thread_id=session)
-    emit(type="turn.completed", text=said)
+    emit(type="turn.completed", text=said, **({} if way == "uncounted" else dict(usage=dict(input_tokens=used, output_tokens=used))))
 else:
     emit(type="text", sessionID=session, part=dict(text=said))
-    emit(type="step_finish", sessionID=session, part=dict(reason="stop"))
+    emit(type="step_finish", sessionID=session, part=dict(reason="stop", tokens=dict(input=used, output=used)))

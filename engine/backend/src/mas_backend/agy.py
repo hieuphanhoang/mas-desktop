@@ -385,7 +385,13 @@ class AgyAdapter(Adapter):
         request, offered = turn.request, servers(turn.request)
         home, work = self.place(request)
         guard = Guard(request, home, offered)
-        client = Client(turn, on_permission=guard.allows, on_update=guard.watch)
+
+        def heard(update):
+            guard.watch(update)
+            if update.get("sessionUpdate") == "usage_update":
+                turn.used(update, final=False)
+
+        client = Client(turn, on_permission=guard.allows, on_update=heard)
         turn.longest = 8000  # agy sends the content of each file it writes about ten times
         try:
             async with asyncio.timeout(OPEN_SECONDS):
@@ -490,6 +496,7 @@ class AgyAdapter(Adapter):
             except AcpError:
                 turn.error = "provider_error"
                 break
+            turn.used(answer.get("usage"))
             if answer.get("stopReason") not in ("end_turn", "max_tokens") or not answer.get("usage"):
                 turn.error = "provider_error"  # a failed model request ends the turn too, but without a count of tokens
                 break

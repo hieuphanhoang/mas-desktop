@@ -35,6 +35,7 @@ if sys.argv[-2:] == ["usage", "--json"]:
         print("Please sign in to view account usage.", file=sys.stderr)
     raise SystemExit(2 if keyed else 0 if signed_in else 1)
 
+USED = dict(inputTokens=400, outputTokens=70, cachedReadTokens=600, cachedWriteTokens=0, thoughtTokens=20, totalTokens=1070)
 sessions = home / "fake-sessions"
 sessions.mkdir(exist_ok=True)
 steps = json.loads(Path(option("--steps")).read_text(encoding="utf-8")) if option("--steps") else []
@@ -121,6 +122,9 @@ def step(calls, number):
 def turn(text):
     record["prompts"].append(text)
     save()
+    update("usage_update", used=0, size=1048576)
+    if scenario != "fail":  # after each request to the model, for the whole turn so far
+        update("usage_update", used=1070, size=1048576, _meta=dict(antigravity=dict(turnUsage=USED)))
     if scenario == "sleep":
         time.sleep(20)
     if scenario == "crash":
@@ -133,9 +137,9 @@ def turn(text):
         return dict(stopReason="end_turn")
     while steps:
         if not step(steps.pop(0), len(record["calls"]) + 1):
-            return dict(stopReason="end_turn", usage=dict(inputTokens=1, outputTokens=1))
+            return dict(stopReason="end_turn", usage=USED)
     update("agent_message_chunk", content=dict(type="text", text="Finished caf\u00e9 \U0001f680"))
-    return dict(stopReason="end_turn", usage=dict(inputTokens=1, outputTokens=1))
+    return dict(stopReason="end_turn", usage=USED)
 
 
 print("diagnostic: caf\u00e9", file=sys.stderr, flush=True)

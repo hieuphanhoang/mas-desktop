@@ -4,6 +4,7 @@ import { useExisting, type ChatMessage, type ChatStep } from "../../../api/chats
 import type { FolderRef } from "../../../api/types";
 import { copyText } from "../../../lib/copyText";
 import { RichMarkdown, type ShowPart } from "../../../lib/richMarkdown";
+import { count } from "../../../lib/usage";
 import { Button, fmtTime } from "../../ui";
 import { takeApart } from "./compose";
 import { ChatIcon } from "./icons";
@@ -47,7 +48,8 @@ export const Answer = memo(function Answer({ message, folder, root, onPlace, onA
   }, [existing, root, onPlace]);
 
   const by = [login ?? (connection && (connection.kind === "api_key" ? "API key" : "Subscription")), model, effort && `effort ${effort}`].filter(Boolean);
-  const used = [usage?.input_tokens != null && `${count(usage.input_tokens)} tokens read`, usage?.output_tokens != null && `${count(usage.output_tokens)} tokens written`].filter(Boolean);
+  const fromCache = usage?.cached_input_tokens != null && ` (${count(usage.cached_input_tokens)} from cache)`;
+  const used = [usage?.input_tokens != null && `${count(usage.input_tokens)} tokens read${fromCache || ""}`, usage?.output_tokens != null && `${count(usage.output_tokens)} tokens written`].filter(Boolean);
   return (
     <article className="chat__answer" aria-label={`Answer of ${connection?.name ?? "the model"}`}>
       <p className="chat__by" title={fmtTime(message.finished_at ?? message.created_at)}><b>{connection?.name}</b>{by.map((fact) => <span key={fact}>{fact}</span>)}</p>
@@ -66,7 +68,6 @@ export const Answer = memo(function Answer({ message, folder, root, onPlace, onA
     </article>
   );
 });
-const count = (n: number) => n.toLocaleString("en-US");
 
 const STEP: Record<ChatStep["kind"], string> = { list: "List", find: "Find", read: "Read", search: "Search", command: "Command", other: "Step" };
 /** So many steps are shown in full; of more, the newest ones while the answer is written. */

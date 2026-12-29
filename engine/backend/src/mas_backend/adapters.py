@@ -27,6 +27,7 @@ from .logins import (AdapterError, claude_gate, claude_message, codex_login, cod
                      opencode_login)
 from .mcp_options import ChosenServer, claude_rules, claude_servers, codex_servers as codex_server_options, run_environment, secrets_of
 from .programs import agent_path, find
+from .usage import plus, quota, read
 
 STREAM = ["--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json"]
 HARNESSES = ("claude", "codex", "agy", "opencode")  # the CLIs that MAS runs
@@ -51,6 +52,9 @@ class Outcome:
     cancelled: bool = False
     uncertain: bool = False
     login: str | None = None  # what the CLI said it would use, for example "Claude Max"
+    model: str | None = None  # as the CLI named it
+    usage: dict | None = None  # as the CLI reported it, see usage.py: in a continued session it may be the whole session
+    quota: dict | None = None  # what it said about the limits of the subscription
 
 
 @dataclass
@@ -258,6 +262,8 @@ class Turn:
         self.harness, self.request, self.wanted = harness, request, request.session_id or candidate
         self.secrets, self.on_session, self.on_output, self.on_event = secrets, on_session, on_output, on_event
         self.process = self.observed = self.error = self.login = None
+        self.model = self.usage = self.finished = None
+        self.quota = {}
         self.sent = False  # the prompt left MAS
         self.terminal = False  # the CLI reported the end of its answer
         self.longest = None  # a CLI that repeats whole files in its events gets them recorded in short
@@ -274,6 +280,13 @@ class Turn:
             raise AdapterError("output_limit")
         for start in range(0, len(text), 4096):
             self.on_output(stream, text[start : start + 4096])
+
+    def used(self, value, final=True):
+        """Add one report of the CLI: some make one for each step. The next report replaces one that is not final."""
+        if found := read(self.harness, value):
+            self.usage = plus(self.finished, found)
+        if final:
+            self.finished = self.usage
 
     def session(self, found):
         """Take the session ID the CLI reports. Another one than expected ends the run."""
@@ -503,6 +516,9 @@ class Adapter:
         if self.harness == "codex":
             if kind == "turn.completed":
                 turn.terminal, turn.error = True, None  # an "error" before it was only a lost connection
+                turn.used(event.get("usage"))
+            elif moved := re.match(r"model rerouted: \S+ -> (\S+)", str((event.get("item") or {}).get("message"))):
+                turn.model = moved[1]
             elif kind in ("turn.failed", "error"):
                 turn.error = "provider_error"
         elif self.harness == "opencode":
@@ -512,11 +528,17 @@ class Adapter:
                 turn.terminal = False
             elif kind == "step_finish":
                 reason = (event.get("part") or {}).get("reason")
+                turn.used((event.get("part") or {}).get("tokens"))
                 turn.terminal = reason in ("stop", "length")  # a tool step is not the final answer
                 if reason in ("error", "content-filter"):
                     turn.error = "provider_error"
+        elif kind == "system" and event.get("subtype") == "init" and isinstance(event.get("model"), str):
+            turn.model = event["model"]
+        elif kind == "rate_limit_event":
+            turn.quota.update(quota(event.get("rate_limit_info")))
         elif kind == "result":
             turn.terminal = True
+            turn.used(event.get("usage"))
             if event.get("is_error") or event.get("subtype", "success") != "success":
                 turn.error = "provider_error"
 
@@ -548,7 +570,8 @@ class Adapter:
             return await turn.process.wait()
 
         def ended(reason, **more):
-            return Outcome(turn.process.returncode if turn.process else None, turn.observed, reason, login=turn.login, **more)
+            return Outcome(turn.process.returncode if turn.process else None, turn.observed, reason, login=turn.login,
+                           model=turn.model, usage=turn.usage, quota=turn.quota, **more)
 
         try:
             argv, env = self.argv(request, candidate), self.environment(request, extra_env)

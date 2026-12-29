@@ -183,4 +183,38 @@ describe("version 0.2.0", { concurrency: 4 }, () => {
     one.command("close");
     assert.equal(await one.ended(), 0);
   });
+
+  it("a chat with tokens and a run without are both counted, with a partial total and no invented charge", async ({ folder, app }) => {
+    const one = await app().start();
+    const { url, project, ...duo } = await team(one, path.join(folder, "Lamp board"), (_, config) => { config.project.name = "Lamp board"; }, "duo");
+    await startRun(one, { ...duo, url, agent: "builder" }, "Add a blink pattern.");
+    const chats = `${url}/folders/${(await one.api("GET", url)).body.config.folders[0].id}/chats`;
+    const { body: { chat_id: chat } } = await one.api("POST", chats, { connection_id: "claude", model: "haiku" });
+    assert.equal((await one.api("POST", `${chats}/${chat}/messages`, { text: "Which pins?" })).status, 202);
+    await until("the answer", async () => (await one.api("GET", `${chats}/${chat}`)).body.messages.at(-1).state === "done", 20_000);
+    await settled(one, url);
+
+    const rows = async (name) => (await one.page.getByRole("table", { name }).getByRole("row").all())
+      .reduce(async (list, row) => [...(await list), await row.locator("th, td").allInnerTexts()], []);
+    const plain = (cells) => cells.map((cell) => cell.replace(/\s+/g, " ").trim());
+    await visit(one, "Connections");
+    await one.page.getByRole("button", { name: "Usage", exact: true }).click();
+    await one.page.getByRole("table", { name: "Usage by project" }).waitFor();
+    assert.deepEqual((await rows("Usage by project")).slice(1).map(plain), [["Lamp board", "1", "1", "1,200 partial", "Unavailable", "90 partial", "Unavailable"]]);
+    await one.page.getByText("1 of 2 runs and chat turns has no complete count").waitFor();
+    await one.page.getByRole("button", { name: "Model", exact: true }).click();
+    const models = (await rows("Usage by model")).slice(1).map(plain);
+    assert.deepEqual([models.length, models[0].slice(0, 4), models[1].slice(1, 4), models[2].slice(0, 4)],
+      [3, ["haiku", "0", "1", "1,200"], ["1", "0", "Unavailable"], ["Total", "1", "1", "1,200 partial"]]);
+
+    // What was used stays counted when the chat is deleted, and after a restart.
+    assert.equal((await one.api("DELETE", `${chats}/${chat}`)).status, 200);
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+    const again = await app().start();
+    const { body } = await again.api("GET", "/usage?period=week");
+    assert.deepEqual(body.items.map((i) => [i.project_id, i.runs, i.chat_turns, i.input_tokens]).sort(), [[project, 0, 1, 1200], [project, 1, 0, null]]);
+    again.command("close");
+    assert.equal(await again.ended(), 0);
+  });
 });
