@@ -1,6 +1,7 @@
 """Requests that MAS sends by itself: when they are due, that each planned time gives at most one, and that nothing starts
 with a setup that the Owner has not approved."""
 from datetime import datetime, timedelta, timezone
+import re
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -74,7 +75,8 @@ class Clock:
     def __init__(self, schedules, at=None):
         self.schedules = schedules
         self.at = at or (utcnow() + DAY).replace(hour=12, minute=0, second=0, microsecond=0)
-        schedules.since, schedules.clock = self.at, lambda: self.at
+        schedules.since = schedules.looked = self.at
+        schedules.clock = lambda: self.at
 
     def to(self, at, look=True):
         """Then MAS looks, as it does every second."""
@@ -121,6 +123,10 @@ def calls(client):
 def sent(client):
     """The requests of schedules, the newest first."""
     return [c for c in calls(client) if c["kind"] == "message"]
+
+
+def written(at):
+    return at.isoformat().replace("+00:00", "Z")
 
 
 def service(client):
@@ -172,10 +178,10 @@ def test_release_check_one_request_for_a_planned_time_and_one_missed_run(start, 
         clock.to(clock.at)
     assert len(sent(client)) == 2 and not any(c["state"] == "queued" for c in sent(client))
     (entry,) = attention(client)
-    missed = (datetime.fromisoformat(first) + 3 * DAY).isoformat().replace("+00:00", "Z")
+    missed = written(datetime.fromisoformat(first) + 3 * DAY)
     assert (entry["kind"], entry["since"], entry["schedule"]["last_run"]["missed_count"], entry["schedule"]["schedule_id"]) == \
         ("run_missed", missed, 3, new["schedule_id"])
-    assert one(client)["next_run_at"] == (datetime.fromisoformat(first) + 4 * DAY).isoformat().replace("+00:00", "Z")
+    assert one(client)["next_run_at"] == written(datetime.fromisoformat(first) + 4 * DAY)
 
     now = done(client, entry["schedule"], "run")  # the Owner decides to run it
     assert now["last_run"]["planned_at"] is None and len(sent(client)) == 3
@@ -215,6 +221,72 @@ def test_a_clock_that_is_set_back_does_not_repeat_a_run(clocked):
     assert one(client)["next_run_at"] == schedule["next_run_at"]
     clock.to(planned + SECOND)
     assert len(sent(client)) == 1 and one(client)["next_run_at"] > schedule["next_run_at"]
+
+
+def test_a_clock_that_was_ahead_for_a_while_does_not_silence_a_schedule(clocked):
+    client, _, _, clock = clocked
+    first = done(client, add(client), "enable")["next_run_at"]
+    planned, right = datetime.fromisoformat(first), clock.at
+    clock.to(right + 30 * DAY)
+    assert one(client)["last_run"]["state"] == "missed" and one(client)["next_run_at"] > first
+    clock.to(right + SECOND)
+    assert one(client)["next_run_at"] == service(client)["next_run"]["planned_at"] == first
+    for day in range(2):
+        clock.to(planned + day * DAY - SECOND)
+        assert len(sent(client)) == day
+        clock.to(planned + day * DAY)
+        ended(client, sent(client)[0])
+    assert len(sent(client)) == 2 and one(client)["last_run"]["planned_at"] == written(planned + DAY)
+
+
+def test_a_clock_that_is_set_back_after_the_start_makes_no_missed_run(clocked):
+    client, _, _, clock = clocked  # MAS started at noon
+    clock.to(clock.at - timedelta(hours=11))
+    schedule = done(client, add(client), "enable")
+    assert schedule["next_run_at"] < written(clock.at + timedelta(hours=2))
+    clock.to(schedule["next_run_at"])
+    assert len(sent(client)) == 1
+
+
+def test_a_request_in_the_hour_that_a_clock_change_repeats(clocked, monkeypatch):
+    client, app, config, clock = clocked
+    save(client, client.get("/api/v1" + P).json(), lambda c: c["project"].update(timezone="Europe/Berlin"))
+    clock.to(utc(2027, 10, 30, 12))
+    done(client, add(client, local_time="02:30"), "enable")
+    write = app.state.runtime.handoff.execute
+
+    def at_half_past_two(record, log_id, args, body=None):
+        """The log program writes the time of this computer."""
+        result, path = write(record, log_id, args, body), max((thread_file(config, "AGENT-001").parent).glob("AGENT-*.md"))
+        path.write_text(re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d", "2027-10-31 02:30", path.read_text(encoding="utf-8")), encoding="utf-8", newline="")
+        return result
+    monkeypatch.setattr(app.state.runtime.handoff, "execute", at_half_past_two)
+    for at in (utc(2027, 10, 31, 0, 30), utc(2027, 10, 31, 1, 30), utc(2027, 10, 31, 1, 31)):
+        clock.to(at)
+    (request,) = sent(client)
+    assert one(client)["last_run"]["state"] == "sent"
+    log = f"/api/v1{P}/logs/{request['thread_ref']['log_id']}/threads/{request['thread_ref']['thread_id']}"
+    about = client.get(log).json()["metadata"]
+    assert (about["updated_at"], about["parse_errors"]) == ("2027-10-31T00:30:00Z", [])
+    ended(client, request)
+    clock.to(utc(2027, 11, 1, 1, 30))
+    assert len(sent(client)) == 2
+
+
+def test_a_request_that_cannot_be_queued_does_not_block_the_log(clocked, monkeypatch):
+    client, app, _, clock = clocked
+    schedule = done(client, add(client), "enable")
+
+    def refuse(*args, **more):
+        raise Problem(409, "made_up", "Made up.")
+    with monkeypatch.context() as patch:
+        patch.setattr(app.state.runtime, "enqueue", refuse)
+        clock.to(schedule["next_run_at"])
+        refused = mutate(client, "POST", f"{P}/agents/fable/message", dict(text="Hello", log_id="main"))
+    problem(refused, 409, "not_queued")
+    assert re.search(r"is written in AGENT-\d+, but its agent does not get it: Made up\.", refused.json()["message"])
+    assert [(e["kind"], e["reason"]) for e in attention(client)] == [("run_missed", "not_queued")]
+    assert message(client, "The next one.", agent="fable")["state"] in ("queued", "running")
 
 
 def test_only_one_request_of_a_schedule_waits(clocked):
@@ -287,6 +359,18 @@ def test_the_setup_as_it_was_approved_needs_no_new_answer(clocked):
     record = client.get("/api/v1" + P).json()
     save(client, record, lambda c: (c["project"].update(name="Another name"), c["retention"].update(event_days=2)))
     assert one(client)["state"] == "enabled"
+
+
+def test_a_time_zone_that_is_set_back_keeps_the_planned_time(clocked):
+    client, _, _, clock = clocked
+    schedule = done(client, add(client), "enable")
+    planned = datetime.fromisoformat(schedule["next_run_at"])
+    save(client, client.get("/api/v1" + P).json(), lambda c: c["project"].update(timezone="Europe/Berlin"))
+    clock.to(planned + SECOND)
+    save(client, client.get("/api/v1" + P).json(), lambda c: c["project"].update(timezone="Asia/Bangkok"))
+    again = one(client)
+    assert (again["state"], again["next_run_at"]) == ("enabled", written(planned + DAY))
+    assert [e["reason"] for e in attention(client)] == ["schedule_changed"]  # one time passed meanwhile
 
 
 def test_a_waiting_request_is_held_after_a_change_and_starts_when_it_is_approved(clocked):

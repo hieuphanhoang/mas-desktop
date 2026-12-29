@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { useDelivery, useProject, useScheduleActions, useSchedules } from "../api/queries";
 import type { Schedule, ScheduleSetup } from "../api/types";
 import { useAnchor } from "../lib/anchor";
-import { connectionName } from "../lib/connections";
+import { connectionName, runCost } from "../lib/connections";
 import { dropDraft, hasDraft, useDraft } from "../lib/draft";
 import { reasonText } from "../lib/reasons";
 import { DAYS, changedParts, rhythm, runText, when } from "../lib/schedules";
@@ -79,7 +79,7 @@ function Check({ s, setup, busy, error, onEnable, onRun, onClose }: {
         <dt>Next run</dt><dd>{when(s.next_run_at, s.time_zone)}</dd>
         <dt>Goes to</dt><dd>{setup.name ? `${setup.name}, the lead of this project` : "nobody"}</dd>
         {setup.model && <><dt>Model</dt><dd>{setup.model}{setup.effort && `, effort ${setup.effort}`} ({setup.harness})</dd></>}
-        {c && <><dt>Connection</dt><dd>{connectionName(c)}. {c.kind === "api_key" ? "It is no subscription: its provider can bill every run." : "Every run uses its quota."}</dd></>}
+        {c && <><dt>Connection</dt><dd>{connectionName(c)}. {runCost(c)}</dd></>}
       </dl>
       <NotesThatGo projectId={s.project_id} notes={setup.notes} />
       <div className="muted small">
@@ -181,6 +181,8 @@ export function SchedulesPanel({ projectId }: { projectId: string }) {
   useAnchor("schedules", !!q.data);
   if (!q.data) return q.error ? <ErrorNote error={q.error} /> : <Loading />;
   const { items, setup, time_zone: zone, max_schedules: most } = q.data;
+  // What was scheduled for a team that is gone can still be paused and deleted.
+  if (!setup.agent_id && !items.length) return <Empty>No member of this project has a log, so there is nobody to send requests to.</Empty>;
   return (
     <div className="form">
       <div className="muted small">

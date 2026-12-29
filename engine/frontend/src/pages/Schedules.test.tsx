@@ -163,6 +163,29 @@ test("a new note is seen at once by the schedule on the same page", async () => 
   expect(await screen.findByText(/because the notes changed since you enabled it/)).toBeInTheDocument();
 });
 
+test("a login that opencode keeps can be a key, so the check does not promise a quota", async () => {
+  open("/projects/p", [schedule()], {}, { harness: "opencode", connection: { connection_id: "opencode", name: "Logins stored in opencode", kind: "sign_in" } });
+  const item = await card();
+  fireEvent.click(item.getByRole("button", { name: "Check and enable" }));
+  expect(item.getByText("Logins stored in opencode. They can be a subscription, or a key whose provider bills every run.")).toBeInTheDocument();
+});
+
+test("without a team nothing can be scheduled, but what was scheduled before can still be deleted", async () => {
+  const nobody = { agent_id: null, name: null, harness: null, model: null, effort: null, connection: null, notes: [], problem: "no_lead" };
+  const record = { ...projectRecord(), config: { ...projectRecord().config, agents: [], call_policy: { mode: "manual", max_parallel: 1 } } };
+  const none = { "GET /api/v1/projects/p": () => record, "GET /api/v1/projects/p/agents": () => ({ items: [], event_cursor: "0" }) };
+  open("/projects/p", [], none, nobody);
+  expect(await screen.findByText(/there is nobody to send requests to/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Schedule a request" })).toBeNull();
+  cleanup();
+  resetSession();
+  open("/projects/p", [schedule({ state: "changed", changed: ["lead", "team"] })], none, nobody);
+  const item = await card();
+  fireEvent.click(item.getByRole("button", { name: "Delete" }));
+  fireEvent.click(item.getByRole("button", { name: "Delete schedule" }));
+  expect(await screen.findByText(/there is nobody to send requests to/)).toBeInTheDocument();
+});
+
 test("what cannot run now cannot be enabled, and the reason is there", async () => {
   open("/projects/p", [schedule()], {}, { problem: "connection_problem: The connection of this agent was deleted. Choose another one.", connection: null, notes: [] });
   const item = await card();

@@ -18,7 +18,7 @@ from .leads import lead
 from .notes import listed
 
 MOST = 10
-LATE = timedelta(seconds=60)  # MAS looks every second, so by then the computer slept through the planned time
+LATE = timedelta(seconds=60)  # MAS looks every second, so by then the computer slept, or its clock was changed
 PLAN = ("text", "repeats", "weekday", "local_time")
 
 
@@ -44,7 +44,7 @@ def next_time(plan, zone, after):
 class Schedules:
     def __init__(self, runtime, clock=utcnow):
         self.runtime, self.store, self.clock = runtime, runtime.store, clock
-        self.since = clock()  # MAS did not run at any time before
+        self.since = self.looked = clock()  # MAS did not run at any time before
 
     async def run(self):
         while not self.runtime.closing:
@@ -59,21 +59,36 @@ class Schedules:
 
     def look(self):
         """Handles every planned time that has come."""
-        now = self.clock()
+        now, before = self.clock(), self.looked
+        self.looked, self.since = now, min(self.since, now)
         with self.store.lock:
             for schedule in self.store.documents("schedule"):
-                if schedule["approved"] and not self.runtime.stopping and datetime.fromisoformat(schedule["next_at"]) <= now:
-                    self.handle(schedule, now)
+                if not schedule["approved"] or self.runtime.stopping:
+                    continue
+                planned = datetime.fromisoformat(schedule["next_at"])
+                if planned > now and now - before <= LATE:
+                    planned = self.after(schedule, before)  # an earlier one, when the clock was ahead and is right again
+                if planned <= now:
+                    self.handle(schedule, planned, now)
 
-    def handle(self, schedule, now):
+    @staticmethod
+    def after(schedule, moment):
+        """The next planned time in the time zone that the Owner approved."""
+        return next_time(schedule, ZoneInfo(schedule["approved"]["time_zone"]), moment)
+
+    def coming(self, schedule):
+        """The next planned time of an enabled schedule."""
+        return stamp(min(datetime.fromisoformat(schedule["next_at"]), self.after(schedule, self.clock())))
+
+    def handle(self, schedule, planned, now):
         """At most one request, however many times have passed. It is stored in one step with the record of its time, so
         an interruption before that leaves a time that MAS finds as missed at the next start."""
-        record = self.store.project(schedule["project_id"])
-        zone, planned, passed = ZoneInfo(record["config"]["project"]["timezone"]), datetime.fromisoformat(schedule["next_at"]), 1
-        while (later := next_time(schedule, zone, planned)) <= now:
+        record, passed = self.store.project(schedule["project_id"]), 1
+        while (later := self.after(schedule, planned)) <= now:
             planned, passed = later, passed + 1
         key = f"{schedule['project_id']}:{schedule['schedule_id']}:{stamp(planned)}"
-        if not self.store.get("planned_run", key):  # otherwise the clock of this computer was set back
+        done = self.store.get("planned_run", key)
+        if not (done and done["state"] == "sent"):  # it was, when the clock was set back since
             waiting = self.waiting(schedule)
             run = dict(planned_at=stamp(planned), at=stamp(now), state="sent", reason=None, missed_count=0,
                        delivery_id=waiting[0]["delivery_id"] if waiting else None)
@@ -119,7 +134,7 @@ class Schedules:
         return agent
 
     def parts(self, record):
-        """What the Owner approves besides the request and its times, each part as a digest."""
+        """What the Owner approves besides the request and its times: the time zone, and a digest of each other part."""
         config, runtime = record["config"], self.runtime
         project_id, agents, leader = config["project"]["id"], config["agents"], self.lead(record)
 
@@ -134,9 +149,8 @@ class Schedules:
                  + [config[name] for name in ("folders", "logs", "levels", "call_policy", "guard_policy", "adapter_options")],
             model=[[a["id"], a["harness"], a["model"], a.get("effort")] for a in agents],
             connection=[[a["id"], paid_by(a)] for a in agents],
-            notes=[[note["kind"], note["text"]] for note in listed(self.store, project_id) if note["active"]],
-            time_zone=config["project"]["timezone"])
-        return {name: digest(encoded(value)) for name, value in values.items()}
+            notes=[[note["kind"], note["text"]] for note in listed(self.store, project_id) if note["active"]])
+        return dict({name: digest(encoded(value)) for name, value in values.items()}, time_zone=config["project"]["timezone"])
 
     def changed(self, record, schedule, parts=None):
         """What is no longer as the Owner approved it. Nothing for a paused schedule."""
@@ -169,8 +183,7 @@ class Schedules:
     def undecided(self, schedule):
         """Its last planned time passed without a request, and the Owner has not enabled it again since."""
         last = schedule["last"]
-        return bool(schedule["approved"] and last and last["state"] in ("missed", "not_sent")
-                    and datetime.fromisoformat(last["at"]) > datetime.fromisoformat(schedule["approved_at"]))
+        return bool(schedule["approved"] and last and last["state"] in ("missed", "not_sent") and last["planned_at"] != schedule["known"])
 
     # What the Owner sees
 
@@ -189,7 +202,7 @@ class Schedules:
         state = "changed" if changed else "enabled" if schedule["approved"] else "paused"
         return dict({name: schedule[name] for name in ("schedule_id", "project_id", *PLAN, "created_at", "updated_at")},
                     title=title_of(schedule["text"]), time_zone=zone, state=state, changed=changed,
-                    next_run_at=schedule["next_at"] if state == "enabled" else stamp(next_time(schedule, ZoneInfo(zone), self.clock())),
+                    next_run_at=self.coming(schedule) if state == "enabled" else stamp(next_time(schedule, ZoneInfo(zone), self.clock())),
                     setup_id=self.setup_id(schedule, parts),
                     last_run=last and dict({name: value for name, value in last.items() if name != "delivery_id"},
                                            delivery=self.store.get("delivery", last["delivery_id"] or "")))
@@ -219,7 +232,7 @@ class Schedules:
         for record in self.store.projects():
             project, schedules = record["config"]["project"], self.of(record["config"]["project"]["id"])
             coming += [dict(project_id=project["id"], project_name=project["name"], schedule_id=s["schedule_id"],
-                            title=title_of(s["text"]), planned_at=s["next_at"])
+                            title=title_of(s["text"]), planned_at=self.coming(s))
                        for s in schedules if s["approved"] and not self.changed(record, s)]
         return min(coming, key=lambda run: run["planned_at"], default=None)
 
@@ -235,14 +248,14 @@ class Schedules:
         for delivery in self.waiting(schedule):
             if delivery["agent_id"] != agent["id"] or delivery["thread_ref"]["log_id"] not in agent["log_ids"]:
                 self.runtime.cancel(schedule["project_id"], delivery["delivery_id"], "schedule_stopped")
-        now, zone = self.clock(), ZoneInfo(record["config"]["project"]["timezone"])
-        schedule.update(approved=parts, approved_at=stamp(now), next_at=stamp(next_time(schedule, zone, now)))
+        schedule.update(approved=parts, approved_at=stamp(), known=schedule["last"] and schedule["last"]["planned_at"])
+        schedule["next_at"] = stamp(self.after(schedule, self.clock()))
 
     def pause(self, schedule):
         """Nothing is sent any more, and what has not started is taken back."""
         for delivery in self.waiting(schedule):
             self.runtime.cancel(schedule["project_id"], delivery["delivery_id"], "schedule_stopped")
-        schedule.update(approved=None, approved_at=None, next_at=None)
+        schedule.update(approved=None, approved_at=None, known=None, next_at=None)
 
     def run_now(self, record, schedule, setup_id):
         if self.changed(record, schedule):
@@ -296,7 +309,7 @@ def install_schedule_routes(app, runtime, body, mutation):
                 raise Problem(409, "too_many_schedules", f"A project holds at most {MOST} schedules. Delete one first.")
             now = stamp()
             return answer(record, dict(schedule_id=token(), project_id=project_id, **plan, approved=None, approved_at=None,
-                                       next_at=None, last=None, created_at=now, updated_at=now), 201)
+                                       known=None, next_at=None, last=None, created_at=now, updated_at=now), 201)
         return mutation(request, data, action)
 
     @app.put("/api/v1/projects/{project_id}/schedules/{schedule_id}")

@@ -166,12 +166,8 @@ function ProjectDetail({ id }: { id: string }) {
       <h2 className="h2" id="notes">Notes for agents</h2>
       <NotesPanel projectId={id} />
 
-      {cfg.agents.length > 0 && (
-        <>
-          <h2 className="h2" id="schedules">Scheduled requests</h2>
-          <SchedulesPanel projectId={id} />
-        </>
-      )}
+      <h2 className="h2" id="schedules">Scheduled requests</h2>
+      <SchedulesPanel projectId={id} />
 
       <h2 className="h2">Configuration</h2>
       {!editing ? (

@@ -1471,7 +1471,8 @@ paths:
         it and supplies it on follow-ups: a supplied thread_ref appends to that
         same conversation and never creates another thread for each message.
         Journal append + sync + enqueue; partial/ambiguous writes block retry
-        until reconciled. No typing into a running terminal. Helper messaging
+        until reconciled. A text that is written but cannot be queued is 409
+        not_queued, and the log stays usable. No typing into a running terminal. Helper messaging
         uses call with a bounded brief instead (422 for this route).
         All call, message and explicit wake deliveries have service-assigned
         purpose=task; requests cannot set purpose.

@@ -32,6 +32,7 @@ const SENTENCES: Record<string, string> = {
   uncertain: "MAS is not sure how earlier work ended. Open the agent on the Agents page and look at its threads.",
   queue_limit: "The queue of the agent is full.",
   log_unavailable: "The log of the project cannot be read. Is its folder still there?",
+  not_queued: "The request is in a new thread, but its agent did not get it. Look at the thread before you send it again.",
   no_lead: "This project has no lead that can get requests.",
   manual_lead: "MAS does not start the lead by itself, so a schedule cannot use it. Choose another lead.",
   schedule_changed: "Its schedule waits for your approval, because the setup changed.",

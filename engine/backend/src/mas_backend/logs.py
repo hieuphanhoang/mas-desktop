@@ -88,13 +88,10 @@ def parse_thread(raw, reference, zone):
     updated = None
     try:
         naive = datetime.strptime(fields.get("Updated", fields.get("Time", "")), "%Y-%m-%d %H:%M")
-        tz = ZoneInfo(zone)
-        first, second = naive.replace(tzinfo=tz, fold=0), naive.replace(tzinfo=tz, fold=1)
-        if first.utcoffset() != second.utcoffset() or first.astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None) != naive:
-            raise ValueError("ambiguous timestamp")
-        updated = stamp(first.astimezone(timezone.utc))
+        # In an hour that a clock change repeats it can be an hour off. That is no reason to refuse the thread.
+        updated = stamp(naive.replace(tzinfo=ZoneInfo(zone)).astimezone(timezone.utc))
     except (ValueError, KeyError):
-        errors.append("Missing, invalid or ambiguous local timestamp.")
+        errors.append("Missing or invalid local timestamp.")
     metadata = dict(thread_ref=reference, title=title, type=kind, status=status, from_name=frm,
                     to_name=to, owes_reply=owes, updated_at=updated, revision=digest(raw), parse_errors=errors)
     return dict(metadata=metadata, markdown=text, freshness=freshness("parse_error" if errors else "current",

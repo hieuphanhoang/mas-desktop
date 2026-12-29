@@ -719,6 +719,13 @@ class Runtime:
         """Queues the Owner's request that was just written into its thread."""
         try:
             delivery = self.enqueue(project_id, agent_id, "message", dict(thread_ref=receipt["thread_ref"]), schedule_id=schedule_id)
+        except Problem as error:
+            # Nothing is open about this write, so the log stays free for the next one.
+            self.store.db.rollback()
+            self.handoff.complete(receipt)
+            self.store.db.commit()
+            raise Problem(409, "not_queued", f"The request is written in {receipt['thread_ref']['thread_id']}, but its agent does not get it: "
+                          f"{error.message} Look at the thread before you send it again.")
         except Exception:
             raise Problem(409, "uncertain", "Owner message appended but enqueue failed; reconcile instead of reappending.")
         self.handoff.complete(receipt)
