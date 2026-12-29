@@ -73,7 +73,7 @@ class Attention:
                               schedule=schedule)
             elif schedule["state"] == "enabled" and self.schedules.undecided(saved):
                 last = saved["last"]
-                yield problem("run_missed", [key("planned", project_id, saved["schedule_id"], last["at"])],
+                yield problem("run_missed", [key("planned", project_id, saved["schedule_id"], last["planned_at"])],
                               reason=last["reason"], since=last["planned_at"], schedule=schedule)
         # Before the setup is applied, a log of it need not exist yet.
         if record["applied_revision"] == record["revision"]:

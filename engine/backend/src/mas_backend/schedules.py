@@ -44,7 +44,7 @@ def next_time(plan, zone, after):
 class Schedules:
     def __init__(self, runtime, clock=utcnow):
         self.runtime, self.store, self.clock = runtime, runtime.store, clock
-        self.since, self.looked = clock(), None  # MAS did not run at any time before
+        self.since = self.looked = clock()  # MAS did not run at any time before
 
     async def run(self):
         while not self.runtime.closing:
@@ -59,62 +59,54 @@ class Schedules:
 
     def look(self):
         """Handles every planned time that has come."""
-        now, before = self.clock(), self.looked
-        self.looked, self.since = now, min(self.since, now)
+        now = self.clock()
+        turned_back, self.since = now < self.looked, min(self.since, now)
         with self.store.lock:
             for schedule in self.store.documents("schedule"):
                 if not schedule["approved"] or self.runtime.stopping:
                     continue
-                if before is None or now < before:
-                    self.turn_back(schedule, now)
+                if turned_back:  # the clock of this computer was ahead, so an earlier time can come first
+                    schedule["next_at"] = stamp(min(datetime.fromisoformat(schedule["next_at"]), self.after(schedule, now)))
+                    self.save(schedule)
+                    self.store.db.commit()
                 if datetime.fromisoformat(schedule["next_at"]) <= now:
                     self.handle(schedule, now)
-
-    def turn_back(self, schedule, now):
-        """The clock of this computer was ahead when the next time was stored, so an earlier one comes first."""
-        coming = self.after(schedule, now)
-        if coming < datetime.fromisoformat(schedule["next_at"]):
-            schedule["next_at"] = stamp(coming)
-            self.save(schedule)
-            self.store.db.commit()
+        self.looked = now
 
     @staticmethod
     def after(schedule, moment):
         """The next planned time in the time zone that the Owner approved."""
         return next_time(schedule, ZoneInfo(schedule["approved"]["time_zone"]), moment)
 
-    @staticmethod
-    def run_id(schedule, planned_at):
-        return f"{schedule['project_id']}:{schedule['schedule_id']}:{planned_at}"
-
     def handle(self, schedule, now):
-        """At most one request, however many times have passed. It is stored in one step with the record of its time, so
-        an interruption before that leaves a time that MAS finds as missed at the next start. A time that comes again,
-        because the clock was set back, gets no second request and is not told as missed twice."""
-        record, planned, passed = self.store.project(schedule["project_id"]), datetime.fromisoformat(schedule["next_at"]), 1
-        while (later := self.after(schedule, planned)) <= now:
-            planned, passed = later, passed + 1
-        key, late = self.run_id(schedule, stamp(planned)), planned < self.since or now - planned > LATE
-        done = self.store.get("planned_run", key)
-        if not done or not (late or done["state"] == "sent" or done["reason"] == "not_queued"):
-            waiting = self.waiting(schedule)
+        """At most one request, however many times have passed. Every time is settled by its record, also when it comes again
+        because the clock was set back. The record is stored in one step with the request, so an interruption before that
+        leaves a time that MAS finds as missed at the next start."""
+        record, coming, passed = self.store.project(schedule["project_id"]), datetime.fromisoformat(schedule["next_at"]), []
+        key = f"{schedule['project_id']}:{schedule['schedule_id']}:"
+        while coming <= now:
+            if not self.store.get("planned_run", key + stamp(coming)):
+                passed.append(coming)
+            coming = self.after(schedule, coming)
+        if passed:
+            planned, waiting = passed[-1], self.waiting(schedule)
             run = dict(planned_at=stamp(planned), at=stamp(now), state="sent", reason=None, missed_count=0,
                        delivery_id=waiting[0]["delivery_id"] if waiting else None)
             if self.changed(record, schedule):
                 run.update(state="not_sent", reason="schedule_changed")
             elif waiting:
                 run.update(state="skipped")
-            elif late:
-                run.update(state="missed", missed_count=passed)
+            elif planned < self.since or now - planned > LATE:
+                run.update(state="missed", missed_count=len(passed))
             else:
                 try:
                     run["delivery_id"] = self.send(record, schedule)["delivery_id"]
                 except Exception as error:
                     self.store.db.rollback()
                     run.update(state="not_sent", reason=reason(error) if isinstance(error, Problem) else "supervisor_error")
-            self.store.put("planned_run", key, run)
+            self.store.put("planned_run", key + run["planned_at"], run)
             schedule["last"] = run
-        schedule["next_at"] = stamp(later)
+        schedule["next_at"] = stamp(coming)
         self.save(schedule)
         self.store.db.commit()
 
@@ -191,7 +183,7 @@ class Schedules:
     def undecided(self, schedule):
         """Its last planned time passed without a request, and the Owner has not enabled it again since."""
         last = schedule["last"]
-        return bool(schedule["approved"] and last and last["state"] in ("missed", "not_sent") and last["at"] != schedule["known"])
+        return bool(schedule["approved"] and last and last["state"] in ("missed", "not_sent") and last["planned_at"] != schedule["known"])
 
     # What the Owner sees
 
@@ -256,7 +248,7 @@ class Schedules:
         for delivery in self.waiting(schedule):
             if delivery["agent_id"] != agent["id"] or delivery["thread_ref"]["log_id"] not in agent["log_ids"]:
                 self.runtime.cancel(schedule["project_id"], delivery["delivery_id"], "schedule_stopped")
-        schedule.update(approved=parts, approved_at=stamp(), known=schedule["last"] and schedule["last"]["at"])
+        schedule.update(approved=parts, approved_at=stamp(), known=schedule["last"] and schedule["last"]["planned_at"])
         schedule["next_at"] = stamp(self.after(schedule, self.clock()))
 
     def pause(self, schedule):
@@ -272,9 +264,6 @@ class Schedules:
         if self.waiting(schedule):
             raise Problem(409, "already_waiting", "A request of this schedule still waits in the queue.")
         delivery = self.send(record, schedule)
-        if self.undecided(schedule):  # this makes up for the last planned time
-            self.store.put("planned_run", self.run_id(schedule, schedule["last"]["planned_at"]),
-                           dict(schedule["last"], state="sent", delivery_id=delivery["delivery_id"]))
         schedule["last"] = dict(planned_at=None, at=stamp(self.clock()), state="sent", reason=None, missed_count=0, delivery_id=delivery["delivery_id"])
 
 
@@ -345,7 +334,7 @@ def install_schedule_routes(app, runtime, body, mutation):
             schedules.pause(schedule)
             store.remove("schedule", f"{project_id}:{schedule_id}")
             for run in store.documents_of("planned_run", f"{project_id}:{schedule_id}:"):
-                store.remove("planned_run", schedules.run_id(schedule, run["planned_at"]))
+                store.remove("planned_run", f"{project_id}:{schedule_id}:{run['planned_at']}")
             return dict(status=200, body=dict(schedule_id=schedule_id, deleted=True))
         return mutation(request, None, action)
 

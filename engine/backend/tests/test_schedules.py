@@ -83,7 +83,8 @@ class Clock:
     def __init__(self, schedules, at=None):
         self.schedules = schedules
         self.at = at or (utcnow() + DAY).replace(hour=12, minute=0, second=0, microsecond=0)
-        schedules.since, schedules.looked, schedules.clock = self.at, None, lambda: self.at
+        schedules.since = schedules.looked = self.at
+        schedules.clock = lambda: self.at
 
     def to(self, at, look=True):
         """Then MAS looks, as it does every second."""
@@ -255,23 +256,38 @@ def test_a_clock_that_was_ahead_for_a_while_does_not_silence_a_schedule(clocked)
     assert len(sent(client)) == 2 and one(client)["last_run"]["planned_at"] == written(planned + DAY)
 
 
-@pytest.mark.parametrize("closed", [False, True])
-def test_after_a_wrong_clock_a_missed_time_is_still_told_but_never_twice(clocked, closed):
-    client, app, _, clock = clocked
+def test_after_a_wrong_clock_missed_times_are_still_told_but_none_twice(clocked, monkeypatch):
+    client, _, _, clock = clocked
     first = datetime.fromisoformat(done(client, add(client), "enable")["next_run_at"])
-    right = clock.at
-    clock.to(first + 2 * DAY + timedelta(hours=1))
-    dismiss(client, attention(client)[0])
-    if closed:  # the clock is put right while MAS is closed
-        clock = Clock(app.state.runtime.schedules, right)
-    clock.to(right)
-    assert one(client)["next_run_at"] == written(first) and not attention(client)
-    clock.to(first + timedelta(hours=1))  # the computer really slept
-    (entry,) = attention(client)
-    assert (entry["kind"], entry["since"]) == ("run_missed", written(first))
+    right, third = clock.at, first + 2 * DAY
+    clock.to(third + timedelta(hours=1))
+    entry = attention(client)[0]
+    assert (entry["since"], entry["schedule"]["last_run"]["missed_count"]) == (written(third), 3)
     dismiss(client, entry)
-    clock.to(first + 2 * DAY + timedelta(hours=1))  # this time was told before
-    assert not attention(client) and not sent(client)
+
+    def broken(*args):
+        raise OSError("made up")
+    with monkeypatch.context() as patch:  # an error at that moment is made good by the next look
+        patch.setattr(clock.schedules, "save", broken)
+        with pytest.raises(OSError):
+            clock.to(right)
+    clock.to(right + 30 * SECOND)
+    assert one(client)["next_run_at"] == written(first) and not attention(client)
+    clock.to(third + timedelta(hours=1))  # now the computer really slept, and the third time is settled
+    (entry,) = attention(client)
+    assert (entry["since"], entry["schedule"]["last_run"]["missed_count"]) == (written(third - DAY), 2)
+    assert not sent(client)
+
+
+def test_a_clock_that_is_behind_at_the_start_makes_no_missed_run(clocked):
+    client, app, _, clock = clocked
+    planned = datetime.fromisoformat(done(client, add(client), "enable")["next_run_at"])
+    right, clock = clock.at, Clock(app.state.runtime.schedules, utc(2020, 1, 1))  # an empty battery, before the time is synchronised
+    clock.to(clock.at + SECOND)
+    clock.to(right)
+    assert one(client)["next_run_at"] == written(planned) and one(client)["last_run"] is None and not attention(client)
+    clock.to(planned)
+    assert len(sent(client)) == 1 and one(client)["next_run_at"] == written(planned + DAY)
 
 
 def test_enabled_right_after_its_time_a_schedule_waits_for_the_next_one(clocked):
@@ -285,7 +301,7 @@ def test_enabled_right_after_its_time_a_schedule_waits_for_the_next_one(clocked)
 
 
 @pytest.mark.parametrize("how", ["by hand", "not queued"])
-def test_a_time_that_has_its_request_gets_no_second_one(clocked, monkeypatch, how):
+def test_a_settled_time_that_comes_again_gets_no_second_request(clocked, monkeypatch, how):
     client, app, _, clock = clocked
     planned = datetime.fromisoformat(done(client, add(client), "enable")["next_run_at"])
     if how == "by hand":  # the Owner makes up for a missed time

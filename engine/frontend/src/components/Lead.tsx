@@ -1,6 +1,6 @@
 // The lead of a project: who gets the Owner's requests, and the box that writes to it.
 import { Link } from "react-router-dom";
-import { idempotencyKey } from "../api/client";
+import { idempotencyKey, type ApiError } from "../api/client";
 import { useAgentAction, useAgents, useChooseLead, useDelivery, useLead, useProject } from "../api/queries";
 import { canLead, outcome } from "../lib/quickTask";
 import { reasonText } from "../lib/reasons";
@@ -91,7 +91,8 @@ export function LeadRequest({ projectId, start = "" }: { projectId: string; star
     setKey(mine);
     message.mutateAsync({ agent: a.config.id, body: { text, log_id: a.config.log_ids[0] }, key: mine }).then(
       () => { setText(""); setKey(""); },
-      (error) => { if (outcome(error) === "rejected") setKey(""); },
+      // Written but not queued is a verdict, too: the same key would only repeat it after the Owner has looked.
+      (error) => { if (outcome(error) === "rejected" || (error as ApiError).code === "not_queued") setKey(""); },
     );
   };
   return (
