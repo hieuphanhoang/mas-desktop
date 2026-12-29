@@ -3,7 +3,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { AgentsPage } from "./AgentsPage";
 import { ownerCount } from "../app/App";
-import { FakeEventSource, Wrap, agentView, mockFetch, session } from "../test/mockApi";
+import { FakeEventSource, Wrap, agentView, attentionItem, mockFetch, session } from "../test/mockApi";
 import { resetSession } from "../api/client";
 import type { Inbox } from "../api/types";
 
@@ -67,5 +67,9 @@ test("#4 the owner count is a total only when every log and page was read", () =
   expect(capped).toMatchObject({ value: "100+", partial: true });
   expect(capped.title).toMatch(/more than 100/);
   expect(ownerCount(undefined, true)).toMatchObject({ value: "?", label: "inbox unavailable" });
+  const problems = (n: number, more = false) => ({ items: Array.from({ length: n }, () => attentionItem()), next_cursor: more ? "c" : null });
+  expect(ownerCount(inbox(2, false, 0), false, problems(1))).toMatchObject({ value: "3", partial: false, title: expect.stringMatching(/and 1 that needs attention/) });
+  expect(ownerCount(inbox(0, false, 0), false, problems(100, true))).toMatchObject({ value: "100+", partial: true });
+  expect(ownerCount(inbox(1, false, 0), false, undefined, true)).toMatchObject({ value: "1+", partial: true, title: expect.stringMatching(/needs attention could not be read/) });
   expect(ownerCount(undefined, false)).toMatchObject({ value: "-", partial: false });
 });

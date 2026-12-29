@@ -4,6 +4,7 @@ import { useApplyProject, useCreateProject, usePreviewProject, useProject, usePr
 import { idempotencyKey } from "../api/client";
 import type { Preview, ProjectConfig } from "../api/types";
 import { Empty, ErrorNote, Loading, Pill } from "../components/ui";
+import { LeadPanel } from "../components/Lead";
 import { PreviewView } from "../components/PreviewView";
 import { ProjectEditor } from "../components/ProjectEditor";
 import { LOCAL_ROOT_RE, ROOT_HELP, emptyConfig, normalizeRoot, projectIdProblem } from "../lib/projectConfig";
@@ -148,6 +149,14 @@ function ProjectDetail({ id }: { id: string }) {
             ))}
           </tbody>
         </table>
+      )}
+
+      {cfg.agents.length > 0 && (
+        <>
+          <h2 className="h2">Lead</h2>
+          <LeadPanel projectId={id} />
+          <div className="row"><Link className="btn" to={`/inbox?to=${encodeURIComponent(id)}`}>Write to the lead</Link></div>
+        </>
       )}
 
       <h2 className="h2">Configuration</h2>

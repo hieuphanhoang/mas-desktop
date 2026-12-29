@@ -1,11 +1,14 @@
 // Quick Task launch state. It is kept in this tab's sessionStorage and saved before each request, so a
 // reload or a lost response resumes with the same Idempotency-Key instead of repeating a side effect.
 import { ApiError, idempotencyKey } from "../api/client";
-import type { Delivery, FolderPreset, ProjectConfig } from "../api/types";
+import type { AgentConfig, Delivery, FolderPreset, ProjectConfig } from "../api/types";
 
 export interface Launch {
   config: ProjectConfig;
   task: string;
+  /** The agent that the Owner saw as the lead; saved in the engine once the project is registered. */
+  leadId?: string;
+  leadSaved?: boolean;
   registerKey: string;
   previewKey: string;
   applyKey: string;
@@ -26,9 +29,9 @@ export interface Launch {
   delivery?: Delivery;
 }
 
-export function newLaunch(config: ProjectConfig, task: string): Launch {
+export function newLaunch(config: ProjectConfig, task: string, leadId?: string): Launch {
   return {
-    config, task, adopt: false, applied: false, sending: false, uncertain: false,
+    config, task, leadId, adopt: false, applied: false, sending: false, uncertain: false,
     registerKey: idempotencyKey(), previewKey: idempotencyKey(), applyKey: idempotencyKey(), messageKey: idempotencyKey(),
   };
 }
@@ -87,5 +90,9 @@ export function draftFromPreset(preset: FolderPreset, project: Pick<ProjectConfi
   };
 }
 
-/** The first task goes to the first member that belongs to a log. */
-export const leadAgent = (c: ProjectConfig) => c.agents.find((a) => a.log_duty === "member" && a.log_ids.length > 0);
+/** A request is written into a log, so only a member that has one can get it. */
+export const canLead = (a: Pick<AgentConfig, "log_duty" | "log_ids">) => a.log_duty === "member" && a.log_ids.length > 0;
+
+/** The first task goes to the agent the Owner chose, or to the first member with a log when none was chosen. */
+export const leadAgent = (c: ProjectConfig, chosen?: string) =>
+  c.agents.find((a) => a.id === chosen && canLead(a)) ?? c.agents.find(canLead);

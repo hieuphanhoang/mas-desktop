@@ -37,6 +37,8 @@ export function useProjectEvents(projectId: string | undefined, cursor: string |
     if (!boot || boot.project !== projectId) return;
     const pid = boot.project;
     const onEvent = (e: EventEnvelope) => {
+      // Each of these can start or solve a problem that needs the Owner.
+      if (["agent.status_changed", "delivery.state_changed", "thread.changed", "project.changed"].includes(e.type)) void qc.invalidateQueries({ queryKey: keys.attention });
       switch (e.type) {
         case "agent.status_changed": {
           const s = e.payload as AgentStatus;
@@ -69,6 +71,7 @@ export function useProjectEvents(projectId: string | undefined, cursor: string |
         case "project.changed":
           void qc.invalidateQueries({ queryKey: keys.project(pid) });
           void qc.invalidateQueries({ queryKey: keys.projects });
+          void qc.invalidateQueries({ queryKey: keys.lead(pid) });
           break;
       }
     };

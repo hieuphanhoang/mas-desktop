@@ -1,23 +1,41 @@
 import { useCallback, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ApiError, idempotencyKey } from "../api/client";
-import { keys, useAgents, useInbox, useProject, useReplyAsOwner, useThread, useVcsStatus } from "../api/queries";
-import { threadKey, type ReviewSnapshot, type ThreadRef, type ThreadSummary } from "../api/types";
+import { keys, useAgents, useAttention, useInbox, useProject, useReplyAsOwner, useThread, useVcsStatus } from "../api/queries";
+import { threadKey, type AttentionItem, type ReviewSnapshot, type ThreadRef, type ThreadSummary } from "../api/types";
 import { shortSha } from "../lib/diff";
 import { Markdown, splitFolderPath } from "../lib/markdown";
 import { wakeBlock, wakeTargets } from "../lib/wake";
+import { AttentionPane, AttentionRow } from "../components/AttentionPane";
+import { LeadRequest } from "../components/Lead";
+import { ProjectPicker } from "../components/ProjectPicker";
 import { VcsReviewPane, approvalLine } from "../components/VcsReviewPane";
 import { Button, Empty, ErrorNote, FreshnessNote, Loading, Sep, StatusPill, fmtTime, Pill } from "../components/ui";
 
+/** What the right side shows: a question, an entry that needs attention, or a new request to a lead. */
+type Open = { ask: ThreadRef } | { entry: AttentionItem } | { request: string | undefined };
+
+/** The entry as it is now. New work behind the same stop makes it another entry, but not another problem. */
+const now = (items: AttentionItem[], was: AttentionItem) => items.find((e) => e.attention_id === was.attention_id)
+  ?? items.find((e) => (e.kind === "queue_paused" || e.kind === "run_unknown") && e.kind === was.kind && e.project_id === was.project_id && e.agent_id === was.agent_id);
+
 export function InboxPage() {
   const q = useInbox();
-  const [selected, setSelected] = useState<ThreadRef | null>(null);
+  const attention = useAttention();
+  const [params] = useSearchParams();
+  // A link can open the request form for one project: /inbox?to=<project>
+  const [open, setOpen] = useState<Open | null>(() => (params.get("to") ? { request: params.get("to")! } : null));
   const [listOpen, setListOpen] = useState(true);
+  const selected = open && "ask" in open ? open.ask : null;
+  const entry = open && "entry" in open ? now(attention.data?.items ?? [], open.entry) : undefined;
   return (
     <section className={`split ${listOpen ? "split--inbox" : "split--solo"}`}>
       {listOpen && <aside className="split__side">
-        <h1 className="h1">Awaiting you</h1>
+        <div className="row row--between">
+          <h1 className="h1">Awaiting you</h1>
+          <Button aria-pressed={!!open && "request" in open} onClick={() => setOpen({ request: undefined })}>New request</Button>
+        </div>
         <ErrorNote error={q.error} />
         {q.isLoading && <Loading />}
         {q.data && q.data.items.length === 0 && <Empty>Nothing is waiting on you.</Empty>}
@@ -25,7 +43,7 @@ export function InboxPage() {
           <ul className="list">
             {q.data.items.map((t) => (
               <li key={`${t.thread_ref.project_id}/${t.thread_ref.log_id}/${t.thread_ref.thread_id}`} className={`list__item ${selected && sameRef(selected, t.thread_ref) ? "list__item--on" : ""}`}>
-                <button className="linklike" onClick={() => setSelected(t.thread_ref)}>
+                <button className="linklike" onClick={() => setOpen({ ask: t.thread_ref })}>
                   <div className="row row--between"><code>{t.thread_ref.project_id}/{t.thread_ref.log_id}/{t.thread_ref.thread_id}</code><StatusPill status={t.status} /></div>
                   <div>{t.title}</div>
                   <div className="muted small">from {t.from_name}<Sep />since {fmtTime(t.updated_at)}</div>
@@ -40,13 +58,41 @@ export function InboxPage() {
             <ul>{q.data.sources.filter((s) => s.freshness.state !== "current").map((s) => <li key={`${s.project_id}/${s.log_id}`}><code>{s.project_id}/{s.log_id}</code> <FreshnessNote f={s.freshness} /></li>)}</ul>
           </div>
         )}
+        <h2 className="h2">Needs attention</h2>
+        <ErrorNote error={attention.error} />
+        {attention.isLoading && <Loading />}
+        {attention.data && attention.data.items.length === 0 && <Empty>No work has stopped.</Empty>}
+        {attention.data && attention.data.items.length > 0 && (
+          <ul className="list" aria-label="Needs attention">
+            {attention.data.items.map((e) => (
+              <li key={e.attention_id} className={`list__item ${entry === e ? "list__item--on" : ""}`}>
+                <button className="linklike" onClick={() => setOpen({ entry: e })}><AttentionRow e={e} /></button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {attention.data?.next_cursor != null && <div className="muted small">Only the first {attention.data.items.length} are listed.</div>}
       </aside>}
       <div className="split__main inbox">
         <div><Button aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>{listOpen ? "Hide inbox list" : "Show inbox list"}</Button></div>
         {/* key = full thread identity: a draft, snapshot or wake choice must never carry over to another ASK (AGENT-005 #1) */}
-        {selected ? <AnswerPane key={threadKey(selected)} r={selected} summary={q.data?.items.find((t) => sameRef(t.thread_ref, selected))} /> : <Empty>Select a question to answer it. Your words are written verbatim into the thread as the Owner.</Empty>}
+        {selected ? <AnswerPane key={threadKey(selected)} r={selected} summary={q.data?.items.find((t) => sameRef(t.thread_ref, selected))} />
+          : entry ? <AttentionPane key={entry.attention_id} e={entry} onDismissed={() => setOpen(null)} />
+          : open && "request" in open ? <NewRequest projectId={open.request} onProject={(id) => setOpen({ request: id })} />
+          : open && "entry" in open && attention.data ? <Empty>This problem is solved.</Empty>
+          : <Empty>Select a question to answer it. Your words are written verbatim into the thread as the Owner.</Empty>}
       </div>
     </section>
+  );
+}
+
+function NewRequest({ projectId, onProject }: { projectId: string | undefined; onProject: (id: string) => void }) {
+  return (
+    <article className="attention">
+      <h1 className="h1">New request</h1>
+      <ProjectPicker value={projectId} onChange={onProject} />
+      {projectId && <LeadRequest key={projectId} projectId={projectId} />}
+    </article>
   );
 }
 

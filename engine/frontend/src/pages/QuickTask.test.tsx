@@ -59,7 +59,7 @@ const delivery = (state: string) => ({
 });
 
 const R = {
-  inspect: "POST /api/v1/projects/inspect-folder", register: "POST /api/v1/projects", preview: "POST /api/v1/projects/app/preview",
+  lead: "PUT /api/v1/projects/app/lead", inspect: "POST /api/v1/projects/inspect-folder", register: "POST /api/v1/projects", preview: "POST /api/v1/projects/app/preview",
   apply: "POST /api/v1/projects/app/apply", message: "POST /api/v1/projects/app/agents/builder/message",
 };
 function open(over: Record<string, Handler> = {}) {
@@ -69,6 +69,7 @@ function open(over: Record<string, Handler> = {}) {
     "GET /api/v1/capabilities": () => capabilities,
     [R.inspect]: () => reply(200, inspection()),
     [R.register]: (_u, init) => { registered = JSON.parse(String(init!.body)); return reply(201, record(registered), { ETag: '"r1"' }); },
+    [R.lead]: (_u, init) => ({ agent_id: JSON.parse(String(init!.body)).agent_id, name: "x", chosen: true, problem: null }),
     [R.preview]: () => reply(200, preview("pv1")),
     [R.apply]: () => reply(200, record(registered, "applied"), { ETag: '"r1"' }),
     [R.message]: () => reply(202, delivery("queued")),
@@ -187,6 +188,48 @@ test("runs all four steps and shows the real receipt and thread", async () => {
   expect(await screen.findByText("awaiting_manual")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Open AGENT-007" })).toHaveAttribute("href", "/threads/app/main/AGENT-007");
   expect(calls(R.message)[0].body).toEqual({ text: "Build the login page", log_id: "main" });
+});
+
+test("the owner chooses the lead: it is saved before the preview and gets the first task", async () => {
+  const order: string[] = [];
+  const reviewer = "POST /api/v1/projects/app/agents/reviewer/message";
+  const calls = open({
+    [R.lead]: () => { order.push("lead"); return { agent_id: "reviewer", name: "Reviewer", chosen: true, problem: null }; },
+    [R.preview]: () => { order.push("preview"); return reply(200, preview("pv1")); },
+    [reviewer]: () => reply(202, delivery("queued")),
+  });
+  await inspect();
+  click(/^Builder \+ Reviewer/);
+  expect(screen.getByLabelText("Message to Builder")).toBeInTheDocument(); // nobody chose yet: the first member with a log
+  type("Lead: gets your requests", "reviewer");
+  type("Message to Reviewer", "Check the tests");
+  click("Register and preview");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply these files" })).toBeEnabled());
+  expect(order).toEqual(["lead", "preview"]);
+  expect(calls(R.lead)[0].body).toEqual({ agent_id: "reviewer" });
+  click("Apply these files");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Send to Reviewer" })).toBeEnabled());
+  click("Send to Reviewer");
+  await screen.findByText(/Written to the log for Reviewer/);
+  expect(calls(reviewer).map((c) => c.body)).toEqual([{ text: "Check the tests", log_id: "main" }]);
+  expect(calls(R.message)).toHaveLength(0);
+});
+
+test("one agent needs no choice, and a lead that could not be saved is tried again", async () => {
+  let n = 0;
+  const calls = open({ [R.lead]: () => (++n === 1 ? fail(503, "service_unavailable", "Try again.") : { agent_id: "builder", name: "Builder", chosen: true, problem: null }) });
+  await inspect();
+  click(/^Solo/);
+  expect(screen.queryByLabelText("Lead: gets your requests")).toBeNull();
+  click(/^Builder \+ Reviewer/);
+  click("Register and preview");
+  await screen.findByText(/Try again\./);
+  expect(calls(R.preview)).toHaveLength(0);
+  click("Preview again");
+  await screen.findByText("Preview pv1");
+  click("Preview again");
+  await waitFor(() => expect(calls(R.preview)).toHaveLength(2));
+  expect(calls(R.lead)).toHaveLength(2); // saved once is enough
 });
 
 test("a ROSTER.md conflict is adopted only on request, with a new key and preview", async () => {
