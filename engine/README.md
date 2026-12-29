@@ -199,7 +199,7 @@ presets.
 | | |
 |---|---|
 | Kept | Roles, levels, who may call whom, the lead, models, effort, the name of each connection, and folders inside the project. |
-| Not kept | Keys, sessions, conversations, permissions, MCP servers, folders outside the project, and what you changed in the instruction files. |
+| Not kept | Keys, sessions, conversations, notes, scheduled requests, permissions, MCP servers, folders outside the project, and what you changed in the instruction files. |
 
 When you choose a saved team, MAS compares it with the new folder before anything is registered. It names
 each folder that the team expects and that is not there, and each connection that cannot be used on this
