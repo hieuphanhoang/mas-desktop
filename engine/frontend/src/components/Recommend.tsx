@@ -37,13 +37,13 @@ function Answer({ guess, connections, now, agent, note, children, onUse, onClose
   // The others are only asked when the connection in use is not ready: each of them has to start its program for that.
   const present = connections.find((c) => c.connection_id === now.connection), mine = useConnectionStatuses(present ? [present.connection_id] : []);
   const stays = !!present && !!findConnection([{ connection: present, status: mine[0]?.data }], now.connection, agent).connection;
-  const asking = mine.some((q) => q.isPending), all = useConnectionStatuses(asking || stays ? [] : connections.map((c) => c.connection_id));
-  const found = findConnection(connections.map((connection, i) => ({ connection, status: stays ? mine[0]?.data : all[i]?.data })), now.connection, agent);
-  const c = found.connection, waiting = asking || all.some((q) => q.isPending);
+  const asking = mine.some((q) => q.isPending), others = asking || stays ? [] : connections.filter((c) => c !== present), theirs = useConnectionStatuses(others.map((c) => c.connection_id));
+  const found = findConnection(connections.map((c) => ({ connection: c, status: c === present ? mine[0]?.data : theirs[others.indexOf(c)]?.data })), now.connection, agent);
+  const c = found.connection, waiting = asking || theirs.some((q) => q.isPending);
   // The list of an API key comes from the provider, so it is only used when it is there already.
   const models = useModels(c && !waiting ? c.connection_id : "", c?.kind === "sign_in");
-  const best = c && findModel(models.data ?? [], c, work, c.connection_id === now.connection ? now.model : "");
-  const same = best && c.connection_id === now.connection && best.model === now.model && best.effort === now.effort;
+  const best = c && findModel(models.data ?? [], c, work, c === present ? now : { model: "", effort: null });
+  const same = best && c === present && best.model === now.model && best.effort === now.effort;
 
   const answer = () => {
     if (!agent && writes) return <p>A chat reads files but does not change them. For changes ask an agent: use <Link to="/projects/quick">Quick Task</Link>, or write to the lead of a project.</p>;

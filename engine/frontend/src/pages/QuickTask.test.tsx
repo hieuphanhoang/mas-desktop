@@ -574,6 +574,25 @@ test("a recommendation says what, why and who pays; it is used only when the own
   expect(again.getByText("Large")).toBeInTheDocument();
 });
 
+test("a state that cannot be read ends the search, and an effort is not lost with a model that stays", async () => {
+  const gone = () => fail(500, "internal_error", "Broken");
+  const calls = open({ ...signIns({ codex: "not_installed" }), "GET /api/v1/connections/claude/status": gone, "GET /api/v1/connections/agy/models": gone });
+  await inspect();
+  click(/^Solo/);
+  fireEvent.click(card("builder").getByRole("button", { name: "Recommend" }));
+  const box = within(screen.getByRole("group", { name: "Recommendation for Builder" }));
+  expect(await box.findByText("No connection fits.")).toBeInTheDocument();
+  expect(box.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Claude subscription did not say whether it is ready.", "Google subscription (agy) is ready, for an agent of the type agy."]);
+  const asked = calls("GET /api/v1/connections/claude/status").length;
+  await new Promise((later) => setTimeout(later, 60));
+  expect(calls("GET /api/v1/connections/claude/status")).toHaveLength(asked);
+  fireEvent.change(card("builder").getByLabelText("Harness"), { target: { value: "agy" } });
+  type("Effort", "high");
+  expect(await box.findByText(/MAS could not get the list of models, so your model stays/)).toBeInTheDocument();
+  expect(box.getByText("You have chosen this already.")).toBeInTheDocument();
+  expect(box.queryByRole("button", { name: "Use it" })).toBeNull();
+});
+
 test("the task says what size of team it needs, and the team stays until the owner changes it", async () => {
   open(signIns());
   await inspect();

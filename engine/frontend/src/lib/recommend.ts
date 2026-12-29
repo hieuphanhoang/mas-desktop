@@ -7,6 +7,11 @@ import { connectionName, misfit } from "./connections";
 type Care = "low" | "medium" | "high";
 interface Rule { label: string; writes: boolean; care: Care; why: string; words: RegExp }
 
+/** Words that ask for a change. The second list makes something new or moves it, so it is never only a small touch. */
+const FIXES = "correct|debug|fix|repair|solve", TOUCHES = `${FIXES}|change|clean up|improve|make|rename|update`;
+const BUILDS = "add|build|convert|create|delete|extend|implement|migrate|move|port|refactor|remove|replace|rewrite|write";
+/** "the change" and "how to add" do not ask for one. */
+const asks = (verbs: string) => new RegExp(String.raw`(?<!\b(?:the|an?|my|your|our|this|that|these|those|each|every|last|latest|new|recent|of|how to)\s)\b(?:${verbs})\b`, "gi");
 const LEAD_IN = String.raw`\b(?:(?:write|make|do|give|draft|propose|suggest|create|run|start) (?:me )?(?:an? |the )?(?:\w+ )?)?`;
 /** The kinds of work. The words of a request decide which one it is, and the Owner can choose another one. */
 export const WORK = {
@@ -20,26 +25,32 @@ export const WORK = {
     words: /\b(?:typos?|spelling|wording|rename|reformat|one[- ]line|tiny|(?:small|quick|minor|simple|trivial) (?:change|fix|edit|task|update|tweak))\b/gi },
   fault: { label: "Find and fix a fault", writes: true, care: "high", why: "To find a fault needs care more than speed.",
     words: /\b(?:bugs?|faults?|crash\w*|broken|regressions?|race conditions?|deadlocks?|leaks?|errors?|fail(?:s|ing|ed|ure)?|wrong|hangs?)\b/gi },
-  change: { label: "Normal change", writes: true, care: "medium", why: "This is normal work, so a middle effort is enough.",
-    // "the change" and "how to add" are no request to change something.
-    words: /(?<!\b(?:the|an?|my|your|our|this|that|these|those|each|every|last|latest|new|recent|of|how to)\s)\b(?:add|build|change|clean up|convert|correct|create|delete|extend|fix|implement|improve|make|migrate|move|port|refactor|remove|rename|repair|replace|rewrite|solve|update|write)\b/gi },
+  change: { label: "Normal change", writes: true, care: "medium", why: "This is normal work, so a middle effort is enough.", words: asks(`${TOUCHES}|${BUILDS}`) },
 } satisfies Record<string, Rule>;
 export type Work = keyof typeof WORK;
 
-const READING: Work[] = ["review", "plan", "question"], WRITING: Work[] = ["small", "fault"];
-const POLITE = /^\s*(?:please|can you|could you|would you|will you|i want you to|i need you to|let's|now)\b[\s,:]*/i;
-const READ_ONLY = /\bread[- ]only\b|\b(?:do not|don't|never|without) (?:chang|edit|touch|writ|modify)/i;
-const at = (text: string, kind: Work) => text.search(new RegExp(WORK[kind].words.source, "i"));
+const READING: Work[] = ["review", "plan", "question"];
+/** What can stand before the first word that counts. */
+const OPENING = /^\s*(?:please|can you|could you|would you|will you|i want you to|i need you to|let's|now|and|but|also|so|then|first)\b[\s,:]*/i;
+/** What an agent shall leave alone says nothing about the rest: "fix the crash, but do not change the API". */
+const FORBIDDEN = /\b(?:do not|don't|never|without)\s+\w+/gi;
+const has = (text: string, words: RegExp) => text.search(words) >= 0; // unlike test(), it always begins at the start
+const at = (text: string, kind: Work) => text.search(WORK[kind].words);
 
 /** What a request asks for, or null when none of the words above is in it. */
 export function workOf(request: string): Work | null {
-  let text = request.trim();
-  while (POLITE.test(text)) text = text.replace(POLITE, "");
-  const written = WRITING.find((kind) => at(text, kind) >= 0);
-  const rest = READING.reduce((left, kind) => left.replace(WORK[kind].words, " "), text);
-  if (!READ_ONLY.test(text) && at(rest, "change") >= 0) return written ?? "change"; // "check the tests and fix them" changes something
-  const read = READING.filter((kind) => at(text, kind) >= 0).sort((a, b) => at(text, a) - at(text, b))[0];
-  return read ?? (READ_ONLY.test(text) ? "question" : written ?? null);
+  const sentences = request.split(/(?<=[.!?;\n])\s+/).map((sentence) => {
+    let text = sentence.trim();
+    while (OPENING.test(text)) text = text.replace(OPENING, "");
+    return text.replace(FORBIDDEN, " ");
+  });
+  // "How does it write the file?" only asks, but "check the tests and fix them" changes something.
+  const wishes = sentences.filter((s) => at(s, "question") !== 0).map((s) => READING.reduce((rest, kind) => rest.replace(WORK[kind].words, " "), s)).join(" ");
+  const text = sentences.join(" "), builds = has(wishes, asks(BUILDS));
+  const kind = at(text, "small") >= 0 && !builds ? "small" : at(text, "fault") >= 0 && (!builds || has(wishes, asks(FIXES))) ? "fault" : null;
+  if (at(wishes, "change") >= 0) return kind ?? "change";
+  const read = READING.filter((k) => at(text, k) >= 0).sort((a, b) => at(text, a) - at(text, b))[0];
+  return read ?? (/\bread[- ]only\b/i.test(text) ? "question" : kind);
 }
 
 /** An agent that checks the work of others: by its name, by how its role begins, or because only others may write. */
@@ -124,13 +135,13 @@ function families(options: ModelOption[]) {
 }
 
 /** A model from the list of a connection. Null when it does not rank its models and none is chosen yet. */
-export function findModel(options: ModelOption[], connection: Connection, work: Work, present: string): Suggestion | null {
+export function findModel(options: ModelOption[], connection: Connection, work: Work, present: { model: string; effort: string | null }): Suggestion | null {
   const { care } = WORK[work], program = connection.kind === "sign_in" ? PROGRAMS[connection.connection_id] : undefined;
   if (!program || !options.length) {
-    if (!present.trim()) return null;
-    const known = options.find((o) => o.model === present);
+    if (!present.model.trim()) return null;
+    const known = options.find((o) => o.model === present.model);
     return {
-      model: present, label: known?.label || present, effort: EFFORTS[care].find((e) => known?.efforts.includes(e)) ?? null,
+      model: present.model, label: known?.label || present.model, effort: EFFORTS[care].find((e) => known?.efforts.includes(e)) ?? present.effort,
       why: options.length || !program ? `${nameOf(connection)} does not say which of its models fits what, so your model stays.` : "MAS could not get the list of models, so your model stays.",
     };
   }

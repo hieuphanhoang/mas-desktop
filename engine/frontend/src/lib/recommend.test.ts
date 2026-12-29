@@ -21,6 +21,17 @@ test.each<[string, Work | null]>([
   ["The app crashes when I close the window.", "fault"],
   ["Could you fix the crash?", "fault"],
   ["Look at the memory use, read-only", "question"],
+  ["How does the app write the config file?", "question"],
+  ["Which modules update the cache? And where do we create the window?", "question"],
+  ["The build fails. Why?", "question"],
+  ["The build fails. Please fix it.", "fault"],
+  ["Fix the crash, but do not change the public API", "fault"],
+  ["Refactor the parser without changing its behaviour", "change"],
+  ["Make the config read-only", "change"],
+  ["Refactor the storage layer and rename its tables", "change"],
+  ["Implement a spelling checker", "change"],
+  ["Add error handling to the parser", "change"],
+  ["Do not touch the code. Compare the two drivers.", "plan"],
   ["Add a blink pattern", "change"],
   ["Bitte den Treiber aufräumen", null],
   ["", null],
@@ -85,28 +96,28 @@ test("release check: a connection that does not fit is explained, and nothing is
 
 const option = (model: string, description: string | null = null, efforts: string[] = [], label = model.toUpperCase()): ModelOption => ({ model, label, efforts, description });
 const by = (id: string) => connections({}).items.find((c) => c.connection_id === id)!;
-const ALL = ["low", "medium", "high", "max"];
+const ALL = ["low", "medium", "high", "max"], NOTHING = { model: "", effort: null };
 
 test("careful work gets the model that the program recommends, small work one that it calls fast", () => {
   const options = [option("one", "For complex work", ALL), option("old", "Legacy fast model", ALL), option("two", "Fast and affordable.", ["high", "medium"]), option("three", "Fastest", ALL)];
-  expect(findModel(options, by("codex"), "review", "")).toEqual({ model: "one", label: "ONE", effort: "high", why: 'Codex lists this model first: "For complex work".' });
-  expect(findModel(options, by("codex"), "change", "x")).toMatchObject({ model: "one", effort: "medium" });
-  expect(findModel(options, by("claude"), "small", "")).toEqual({ model: "two", label: "TWO", effort: "medium", why: 'Claude Code says about this model: "Fast and affordable".' });
-  expect(findModel([option("only")], by("claude"), "small", "")).toEqual({ model: "only", label: "ONLY", effort: null, why: "Claude Code lists this model first." });
+  expect(findModel(options, by("codex"), "review", NOTHING)).toEqual({ model: "one", label: "ONE", effort: "high", why: 'Codex lists this model first: "For complex work".' });
+  expect(findModel(options, by("codex"), "change", { model: "x", effort: "max" })).toMatchObject({ model: "one", effort: "medium" });
+  expect(findModel(options, by("claude"), "small", NOTHING)).toEqual({ model: "two", label: "TWO", effort: "medium", why: 'Claude Code says about this model: "Fast and affordable".' });
+  expect(findModel([option("only")], by("claude"), "small", NOTHING)).toEqual({ model: "only", label: "ONLY", effort: null, why: "Claude Code lists this model first." });
 });
 
 test("a list with one name for each effort gives the name with the right effort", () => {
   const options = ["neon-high", "neon-xhigh", "neon-medium", "neon-low", "carbon-low"].map((m) => option(m));
-  expect(findModel(options, by("agy"), "review", "")).toMatchObject({ model: "neon-high", label: "NEON-HIGH", effort: null });
-  expect(findModel(options, by("agy"), "small", "")).toMatchObject({ model: "neon-low", effort: null });
+  expect(findModel(options, by("agy"), "review", NOTHING)).toMatchObject({ model: "neon-high", label: "NEON-HIGH", effort: null });
+  expect(findModel(options, by("agy"), "small", NOTHING)).toMatchObject({ model: "neon-low", effort: null });
 });
 
 test("a connection that does not rank its models keeps the chosen model", () => {
   const options = [option("a"), option("b", null, ALL)];
-  expect(findModel(options, by("work"), "review", "b")).toMatchObject({ model: "b", effort: "high", why: expect.stringContaining("so your model stays") });
-  expect(findModel(options, by("work"), "review", "typed")).toMatchObject({ model: "typed", effort: null });
-  expect(findModel(options, by("opencode"), "review", " ")).toBeNull();
-  expect(findModel([], by("claude"), "review", "opus")).toMatchObject({ model: "opus", why: "MAS could not get the list of models, so your model stays." });
+  expect(findModel(options, by("work"), "review", { model: "b", effort: null })).toMatchObject({ model: "b", effort: "high", why: expect.stringContaining("so your model stays") });
+  expect(findModel(options, by("work"), "review", { model: "typed", effort: "xhigh" })).toMatchObject({ model: "typed", effort: "xhigh" }); // its efforts are not known
+  expect(findModel(options, by("opencode"), "review", { model: " ", effort: null })).toBeNull();
+  expect(findModel([], by("claude"), "review", { model: "opus", effort: "low" })).toMatchObject({ model: "opus", effort: "low", why: "MAS could not get the list of models, so your model stays." });
 });
 
 test("each kind of work has its words, and no rule names a model", () => {
