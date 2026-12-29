@@ -883,7 +883,9 @@ class Quota(BaseModel):
     )
     connection: ConnectionRef
     windows: list[QuotaWindow] = Field(..., min_length=1)
-    seen_at: Timestamp
+    seen_at: Timestamp = Field(
+        ..., description='The oldest of these numbers is from then.'
+    )
 
 
 class ThreadAcceptance(BaseModel):

@@ -122,6 +122,9 @@ def step(calls, number):
 def turn(text):
     record["prompts"].append(text)
     save()
+    update("usage_update", used=0, size=1048576)
+    if scenario != "fail":  # after each request to the model, for the whole turn so far
+        update("usage_update", used=1070, size=1048576, _meta=dict(antigravity=dict(turnUsage=USED)))
     if scenario == "sleep":
         time.sleep(20)
     if scenario == "crash":

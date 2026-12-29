@@ -2996,7 +2996,7 @@ components:
       properties:
         connection: {$ref: '#/components/schemas/ConnectionRef'}
         windows: {type: array, minItems: 1, items: {$ref: '#/components/schemas/QuotaWindow'}}
-        seen_at: {$ref: '#/components/schemas/Timestamp'}
+        seen_at: {$ref: '#/components/schemas/Timestamp', description: The oldest of these numbers is from then.}
     UsageReport:
       type: object
       additionalProperties: false

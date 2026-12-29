@@ -208,7 +208,7 @@ describe("version 0.2.0", { concurrency: 4 }, () => {
       [3, ["haiku", "0", "1", "1,200"], ["1", "0", "Unavailable"], ["Total", "1", "1", "1,200 partial"]]);
 
     // What was used stays counted when the chat is deleted, and after a restart.
-    assert.equal((await one.api("DELETE", `${chats}/${chat}`)).status, 204);
+    assert.equal((await one.api("DELETE", `${chats}/${chat}`)).status, 200);
     one.command("close");
     assert.equal(await one.ended(), 0);
     const again = await app().start();

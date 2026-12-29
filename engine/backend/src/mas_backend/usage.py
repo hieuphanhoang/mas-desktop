@@ -50,6 +50,8 @@ def of_opencode(value):
 
 
 def of_agy(value):
+    if "_meta" in value:  # said during the turn, after each request to the model
+        value = value["_meta"]["antigravity"]["turnUsage"]
     cached = value.get("cachedReadTokens")
     return counted(total(value.get("inputTokens"), cached, value.get("cachedWriteTokens")), cached, total(value.get("outputTokens")))
 
@@ -77,7 +79,7 @@ def read(source, value):
     """What a CLI or provider said, in the words of MAS, or None. A change of its format never breaks a run."""
     try:
         return READERS[source](value)
-    except (AttributeError, TypeError):
+    except (AttributeError, KeyError, TypeError):
         return None
 
 
@@ -89,15 +91,14 @@ def charge(address, value):
 
 
 def quota(value):
-    """Claude's rate_limit_event: how much of each limit of the subscription is used, as parts of 1."""
+    """Claude's rate_limit_event: how much of each limit of the subscription is used, as parts of 1. An older version names one limit at a time."""
     try:
         found = value.get("unifiedWindows") or {value.get("rateLimitType"): value}
-        windows = [dict(name=name[:60], used_percent=round(window["utilization"] * 100, 1),
-                        resets_at=stamp(datetime.fromtimestamp(window["resetsAt"], timezone.utc)) if number(window.get("resetsAt")) else None)
-                   for name, window in found.items() if name and type(window.get("utilization")) in (int, float) and 0 <= window["utilization"] <= 2]
+        return {name[:60]: dict(used_percent=round(window["utilization"] * 100, 1), seen_at=stamp(),
+                                resets_at=stamp(datetime.fromtimestamp(window["resetsAt"], timezone.utc)) if number(window.get("resetsAt")) else None)
+                for name, window in found.items() if name and type(window.get("utilization")) in (int, float) and 0 <= window["utilization"] <= 2}
     except (AttributeError, TypeError, ValueError, OverflowError, OSError):
-        return None
-    return windows or None
+        return {}
 
 
 def plus(first, second):
@@ -125,10 +126,12 @@ def minus(after, before):
 def settle(store, counts, request, result):
     """Keep what a CLI said about its use. Returns what this run used itself.
 
-    counts says what the CLI counts when it goes on in a session (CliVersions.counts). Codex names the total since the
+    Runs work side by side, so of each limit the newest word counts, not that of the run that ends last. counts says what the CLI counts when it goes on in a session (CliVersions.counts). Codex names the total since the
     session began, so MAS remembers that total. A run that ended without a report is part of the next one's difference."""
     if result.quota:
-        store.put("quota", request.login.connection_id, dict(connection=request.login.ref, windows=result.quota, seen_at=stamp()))
+        windows = (store.get("quota", request.login.connection_id) or dict(windows={}))["windows"]
+        windows.update((name, window) for name, window in result.quota.items() if name not in windows or window["seen_at"] >= windows[name]["seen_at"])
+        store.put("quota", request.login.connection_id, dict(connection=request.login.ref, windows=windows))
     if counts == "run" or not result.session_id:
         return result.usage
     continued, total_key = request.session_id is not None, ("session_usage", result.session_id)
@@ -142,7 +145,8 @@ def settle(store, counts, request, result):
 
 def forget_session(store, session_id):
     """Somebody else goes on in this session, so its total says nothing about the next run any more."""
-    store.remove("session_usage", session_id)
+    if store.get("session_usage", session_id):
+        store.remove("session_usage", session_id)
 
 
 # All of them together
@@ -209,9 +213,11 @@ def report(store, connections, answering, period, now=None):
     quotas = []
     for value in store.documents("quota"):
         connection = connections.ref(value["connection"]["connection_id"])
-        windows = [window for window in value["windows"] if window["resets_at"] is None or window["resets_at"] > stamp()]
+        windows = {name: window for name, window in value["windows"].items() if (
+            window["resets_at"] > stamp() if window["resets_at"] else window["seen_at"] > stamp(utcnow() - KEPT))}
         if connection and windows:
-            quotas.append(dict(value, connection=connection, windows=windows))
+            quotas.append(dict(connection=connection, seen_at=min(window.pop("seen_at") for window in windows.values()),
+                               windows=[dict(window, name=name) for name, window in windows.items()]))
     order = sorted(rows.values(), key=lambda row: (row["project_name"].casefold(), row["connection"]["name"].casefold() if row["connection"] else "", row["model"] or ""))
     return dict(period=period, since=since, items=order, quotas=quotas)
 

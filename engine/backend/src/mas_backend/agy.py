@@ -385,7 +385,13 @@ class AgyAdapter(Adapter):
         request, offered = turn.request, servers(turn.request)
         home, work = self.place(request)
         guard = Guard(request, home, offered)
-        client = Client(turn, on_permission=guard.allows, on_update=guard.watch)
+
+        def heard(update):
+            guard.watch(update)
+            if update.get("sessionUpdate") == "usage_update":
+                turn.used(update, final=False)
+
+        client = Client(turn, on_permission=guard.allows, on_update=heard)
         turn.longest = 8000  # agy sends the content of each file it writes about ten times
         try:
             async with asyncio.timeout(OPEN_SECONDS):

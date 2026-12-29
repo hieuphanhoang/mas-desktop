@@ -139,6 +139,7 @@ class ConnectionChecks:
         """After a new key, address or sign-in."""
         for kind in ("status", "models"):
             self.answers.pop((kind, connection_id), None)
+        self.runtime.store.remove("quota", connection_id)  # it may be another account now
 
     def adapter(self, harness):
         """The installed CLI, or a Problem that says why MAS cannot use it."""

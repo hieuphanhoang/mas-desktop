@@ -337,7 +337,7 @@ class Chats:
             known = None  # it lacks what another one answered meanwhile
         request = Request(model=chat["model"], cwd=folder.root, session_id=known and known["id"], effort=chat["effort"], permission_profile="read_only",
                           login=login, state_dir=self.store.directory, session_label=f"MAS chat: {chat['title']}")
-        return await ask_cli(answer.adapter, request, text, turns, answer, lambda *ran: self.runtime.settle(answer.adapter.harness, *ran))
+        return await ask_cli(answer.adapter, request, text, turns, answer, self.runtime.meter(answer.adapter.harness))
 
     def turns(self, chat):
         """The conversation up to the new question, oldest first. A question that a model refused would only be refused again."""

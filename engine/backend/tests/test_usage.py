@@ -1,13 +1,15 @@
 """What agents and chats used: read in one way, counted once, and never made up."""
 from datetime import datetime, timedelta, timezone
+import time
 from types import SimpleNamespace
 
 import pytest
 
 from mas_backend import usage
-from mas_backend.adapters import Outcome, Request
+from mas_backend.adapters import Adapter, Outcome, Request, Turn
 from mas_backend.common import stamp, utcnow
 from mas_backend.connections import sign_in
+from mas_backend.platform.base import UncertainLaunch
 from mas_backend.store import Store
 
 from conftest import mutate
@@ -87,9 +89,9 @@ def test_a_run_reports_what_it_used(harness, tmp_path):
     again = turn(adapter, tmp_path, first.session_id)[0]
     assert again.usage == (dict(input_tokens=2000, cached_input_tokens=1200, output_tokens=140) if harness == "codex" else SAME)
     if harness == "claude":
-        assert [(window["name"], window["used_percent"]) for window in first.quota] == [("five_hour", 9.0), ("seven_day", 15.5)]
+        assert {name: window["used_percent"] for name, window in first.quota.items()} == dict(five_hour=9.0, seven_day=15.5)
     else:
-        assert first.quota is None
+        assert not first.quota
     assert turn(fake(harness, tmp_path, "crash"), tmp_path)[0].usage is None
 
 
@@ -111,6 +113,12 @@ def test_agy_adds_up_the_turns_of_one_run(project, tmp_path):  # noqa: F811
     result = one_run(fake_agy(tmp_path, steps=refused), agy_request(project))[0]
     assert len(record(tmp_path)["prompts"]) == 2 and result.reason is None
     assert result.usage == dict(input_tokens=2000, cached_input_tokens=1200, output_tokens=140)
+
+
+def test_a_stopped_turn_of_agy_keeps_what_was_reported_so_far(project, tmp_path):  # noqa: F811
+    begun = time.monotonic()
+    result = one_run(fake_agy(tmp_path, "sleep"), agy_request(project), cancelled=lambda: time.monotonic() - begun > 1.5)[0]
+    assert result.cancelled and result.usage == SAME
 
 
 @pytest.fixture
@@ -178,31 +186,83 @@ def test_the_model_that_the_cli_names_and_the_limits_of_the_plan(real_runtime): 
     assert quota["connection"]["connection_id"] == "claude" and [window["name"] for window in quota["windows"]] == ["five_hour", "seven_day"]
     # A limit that was reset since then says nothing any more.
     saved = app.state.store.get("quota", "claude")
-    saved["windows"][0]["resets_at"] = stamp(utcnow() - timedelta(minutes=1))
+    saved["windows"]["five_hour"]["resets_at"] = stamp(utcnow() - timedelta(minutes=1))
     app.state.store.put("quota", "claude", saved)
     assert [window["name"] for window in report(client)["quotas"][0]["windows"]] == ["seven_day"]
+    # The next sign-in may be another account.
+    assert mutate(client, "POST", "/connections/codex/sign-in").status_code == 202 and report(client)["quotas"]
+    assert mutate(client, "POST", "/connections/claude/sign-in").status_code == 202 and report(client)["quotas"] == []
 
 
-def test_a_terminal_of_the_owner_is_not_counted_for_the_next_run(real_runtime, monkeypatch):  # noqa: F811
+def test_of_each_limit_the_newest_word_counts(store):
+    def said(minute, **windows):
+        quota = {name: dict(used_percent=percent, seen_at=f"2026-12-29T10:{minute:02}:00Z", resets_at=None) for name, percent in windows.items()}
+        usage.settle(store, "run", Request("m", login=sign_in("claude")), Outcome(0, "s", quota=quota))
+        return {name: window["used_percent"] for name, window in store.get("quota", "claude")["windows"].items()}
+    assert said(5, five_hour=60) == dict(five_hour=60)
+    assert said(1, five_hour=20) == dict(five_hour=60)  # began earlier and ended later
+    assert said(6, seven_day=81) == dict(five_hour=60, seven_day=81)  # an older Claude names one limit at a time
+    turn = Turn("claude", Request("m"), None, [], None, None, None)
+    for kind, part in (("five_hour", 0.95), ("seven_day", 0.81)):
+        Adapter("claude", ["claude"]).follow(turn, dict(type="rate_limit_event", rate_limit_info=dict(rateLimitType=kind, utilization=part, resetsAt=1893456000)))
+    assert {name: window["used_percent"] for name, window in turn.quota.items()} == dict(five_hour=95, seven_day=81)
+
+
+def test_an_update_of_the_cli_during_a_run_loses_no_count(real_runtime, monkeypatch):  # noqa: F811
+    client, app, _, adapters = real_runtime
+    known = dict(codex="run")
+    app.state.runtime.versions = SimpleNamespace(counts=known.get, hold=lambda _: None, require=lambda *_: None)
+    finished(client, call(client))
+    working = adapters["codex"].run
+
+    async def updated(*args, **more):
+        known.clear()  # MAS sees a new program and has not tested it yet
+        return await working(*args, **more)
+    monkeypatch.setattr(adapters["codex"], "run", updated)
+    run = app.state.store.get("run", finished(client, call(client))["run_id"])
+    assert run["state"] == "succeeded" and run["usage"]["input_tokens"] == 2000  # the made-up Codex names its total
+
+
+@pytest.mark.parametrize("opens", [True, False])
+def test_a_terminal_of_the_owner_is_not_counted_for_the_next_run(real_runtime, monkeypatch, opens):  # noqa: F811
     from test_resume_window import SESSION, Window, ready
     client, app, _, _ = real_runtime
     client.portal.call(ready, app)
     app.state.store.put("session_usage", SESSION, SAME)
     monkeypatch.setattr("mas_backend.resume_window.supported", lambda: True)
-    monkeypatch.setattr("mas_backend.resume_window.launch", lambda *_: Window())
-    assert mutate(client, "POST", A + "/resume-window").status_code == 202
+
+    def launch(*_):
+        if opens:
+            return Window()
+        raise UncertainLaunch("It may have opened.")
+    monkeypatch.setattr("mas_backend.resume_window.launch", launch)
+    assert mutate(client, "POST", A + "/resume-window").status_code == (202 if opens else 409)
+    assert app.state.store.get("session_usage", SESSION) is None
+
+
+def test_a_session_that_is_open_elsewhere_is_not_counted_for_the_next_run(real_runtime):  # noqa: F811
+    from test_resume_window import SESSION, ready
+    client, app, _, _ = real_runtime
+    runtime = client.portal.call(ready, app)
+    app.state.store.put("session_usage", SESSION, SAME)
+    runtime.external_reason = lambda *_: "session liveness unavailable"
+    delivery = call(client)
+    poll(client, f"{P}/calls/{delivery['delivery_id']}", lambda d: d["reason"] == "session liveness unavailable")
+    assert app.state.store.get("session_usage", SESSION) == SAME
+    runtime.external_reason = lambda *_: "session open elsewhere"
+    poll(client, f"{P}/calls/{delivery['delivery_id']}", lambda d: d["reason"] == "session open elsewhere")
     assert app.state.store.get("session_usage", SESSION) is None
 
 
 @pytest.mark.parametrize("said", [None, {}, 5, dict(unifiedWindows=[]), dict(unifiedWindows=dict(five_hour=dict(utilization="9"))),
                                   dict(status="allowed", rateLimitType="five_hour", resetsAt=1790578200), dict(unifiedWindows=dict(a=dict(utilization=52)))])
 def test_limits_that_say_nothing_usable_are_left_out(said):
-    assert usage.quota(said) is None
+    assert usage.quota(said) == {}
 
 
 def test_an_older_claude_names_only_one_limit():
-    assert usage.quota(dict(status="allowed_warning", rateLimitType="seven_day", utilization=0.81, resetsAt=1790578200)) == [
-        dict(name="seven_day", used_percent=81.0, resets_at="2026-09-28T06:50:00Z")]
+    said = usage.quota(dict(status="allowed_warning", rateLimitType="seven_day", utilization=0.81, resetsAt=1790578200))
+    assert said == dict(seven_day=dict(used_percent=81.0, resets_at="2026-09-28T06:50:00Z", seen_at=said["seven_day"]["seen_at"]))
 
 
 # The report

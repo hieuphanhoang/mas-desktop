@@ -54,7 +54,7 @@ class Outcome:
     login: str | None = None  # what the CLI said it would use, for example "Claude Max"
     model: str | None = None  # as the CLI named it
     usage: dict | None = None  # as the CLI reported it, see usage.py: in a continued session it may be the whole session
-    quota: list | None = None  # what it said about the limits of the subscription
+    quota: dict | None = None  # what it said about the limits of the subscription
 
 
 @dataclass
@@ -262,7 +262,8 @@ class Turn:
         self.harness, self.request, self.wanted = harness, request, request.session_id or candidate
         self.secrets, self.on_session, self.on_output, self.on_event = secrets, on_session, on_output, on_event
         self.process = self.observed = self.error = self.login = None
-        self.model = self.usage = self.quota = None
+        self.model = self.usage = self.finished = None
+        self.quota = {}
         self.sent = False  # the prompt left MAS
         self.terminal = False  # the CLI reported the end of its answer
         self.longest = None  # a CLI that repeats whole files in its events gets them recorded in short
@@ -280,9 +281,12 @@ class Turn:
         for start in range(0, len(text), 4096):
             self.on_output(stream, text[start : start + 4096])
 
-    def used(self, value):
-        """Add one report of the CLI: some make one for each step."""
-        self.usage = plus(self.usage, read(self.harness, value))
+    def used(self, value, final=True):
+        """Add one report of the CLI: some make one for each step. The next report replaces one that is not final."""
+        if found := read(self.harness, value):
+            self.usage = plus(self.finished, found)
+        if final:
+            self.finished = self.usage
 
     def session(self, found):
         """Take the session ID the CLI reports. Another one than expected ends the run."""
@@ -531,7 +535,7 @@ class Adapter:
         elif kind == "system" and event.get("subtype") == "init" and isinstance(event.get("model"), str):
             turn.model = event["model"]
         elif kind == "rate_limit_event":
-            turn.quota = quota(event.get("rate_limit_info")) or turn.quota
+            turn.quota.update(quota(event.get("rate_limit_info")))
         elif kind == "result":
             turn.terminal = True
             turn.used(event.get("usage"))

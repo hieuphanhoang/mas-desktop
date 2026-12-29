@@ -2440,6 +2440,7 @@ export interface components {
         Quota: {
             connection: components["schemas"]["ConnectionRef"];
             windows: components["schemas"]["QuotaWindow"][];
+            /** @description The oldest of these numbers is from then. */
             seen_at: components["schemas"]["Timestamp"];
         };
         UsageReport: {
