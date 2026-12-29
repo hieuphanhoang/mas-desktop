@@ -827,6 +827,15 @@ class VcsCommits(BaseModel):
     items: list[Item] = Field(..., max_length=50)
 
 
+class Kind7(StrEnum):
+    missing_reply = 'missing_reply'
+    run_failed = 'run_failed'
+    run_unknown = 'run_unknown'
+    queue_paused = 'queue_paused'
+    log_unavailable = 'log_unavailable'
+    lead_missing = 'lead_missing'
+
+
 class State12(StrEnum):
     running = 'running'
     stopping = 'stopping'
@@ -884,7 +893,7 @@ class State13(StrEnum):
     terminal = 'terminal'
 
 
-class Kind7(StrEnum):
+class Kind8(StrEnum):
     directory = 'directory'
     file = 'file'
     link = 'link'
@@ -897,7 +906,7 @@ class FileEntry(BaseModel):
     )
     name: str
     path: ReviewPath
-    kind: Kind7 = Field(
+    kind: Kind8 = Field(
         ...,
         description='link and other cannot be opened; other is Git data, a device or an unreadable name.',
     )
@@ -917,7 +926,7 @@ class FoundFiles(BaseModel):
     truncated: bool
 
 
-class Kind8(StrEnum):
+class Kind9(StrEnum):
     text = 'text'
     binary = 'binary'
     too_large = 'too_large'
@@ -1026,7 +1035,7 @@ class McpValue(BaseModel):
     )
 
 
-class Kind9(StrEnum):
+class Kind10(StrEnum):
     local = 'local'
     remote = 'remote'
 
@@ -1638,6 +1647,49 @@ class VcsDiff(BaseModel):
     review_snapshot: ReviewSnapshot
 
 
+class ProjectLead(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    agent_id: Id | None = Field(..., description='Null when nobody can get a request.')
+    name: constr(max_length=80) | None
+    chosen: bool = Field(
+        ..., description='False while the first member with a log is used.'
+    )
+    problem: constr(max_length=2000) | None = Field(
+        ..., description='Why the chosen lead cannot be used any more.'
+    )
+
+
+class AttentionItem(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    attention_id: Id
+    kind: Kind7 = Field(
+        ...,
+        description='missing_reply: the run ended, but its thread still waits for the agent.\nrun_failed: the work failed; run_id is null when it never started.\nrun_unknown: MAS cannot tell whether the agent still works.\nqueue_paused: requests wait behind a paused queue, or a run could not\nstart because of its connection. log_unavailable: threads and questions of\nthis project may be missing. lead_missing: the chosen lead is gone.\n',
+    )
+    project_id: Id
+    project_name: str
+    agent_id: Id | None
+    agent_name: str | None = Field(
+        ..., description="The agent's ID when it left the team."
+    )
+    thread_ref: ThreadRef | None
+    thread_title: str | None
+    log_id: Id | None
+    delivery_id: Id | None
+    run_id: Id | None = Field(..., description='The run to look at.')
+    reason: constr(max_length=2000) | None = Field(
+        ..., description='As in Delivery, or in words for a log or a lead.'
+    )
+    waiting_count: conint(ge=0) = Field(
+        ..., description='Requests that wait behind this problem.'
+    )
+    since: Timestamp | None
+
+
 class Run1(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1750,7 +1802,7 @@ class FileDocument(BaseModel):
         ...,
         description='SHA-256 of the bytes on disk; null when the file is too large to read.',
     )
-    kind: Kind8
+    kind: Kind9
     content: str | None = Field(
         ...,
         description='Complete text without BOM, line endings as on disk; null unless kind is text.',
@@ -1835,7 +1887,7 @@ class SaveMcpServerRequest(BaseModel):
         extra='forbid',
     )
     name: McpServerName
-    kind: Kind9
+    kind: Kind10
     command: constr(min_length=1, max_length=1000) | None = Field(
         None,
         description='A full path or the name of a program that the PATH of this computer finds.',
@@ -1858,7 +1910,7 @@ class McpServer(BaseModel):
     )
     server_id: Id
     name: McpServerName
-    kind: Kind9
+    kind: Kind10
     command: str | None = Field(..., description='As entered.')
     program: str | None = Field(
         ..., description='Full path of the file that is started.'
@@ -1894,7 +1946,7 @@ class McpImportItem(BaseModel):
         ..., description='The name it gets in MAS; it can be changed later.'
     )
     original_name: constr(max_length=200)
-    kind: Kind9
+    kind: Kind10
     command: str | None
     arguments: list[str] = Field(
         ..., description='Text that looks like a secret is replaced.'

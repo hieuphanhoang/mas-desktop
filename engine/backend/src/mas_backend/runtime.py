@@ -15,7 +15,7 @@ from .chats import Chats
 from .common import Problem, digest, stamp, token, utcnow
 from .config import resolve
 from .connections import Connections
-from .logs import ASK_FILE, LIVE, scan_asks
+from .logs import ASK_FILE, LIVE, replies, scan_asks
 from .mcp_servers import McpServers
 from .scaffold import read_file
 from .adapters import HARNESSES, Outcome, Request, installed_adapters, uv_cache
@@ -943,15 +943,7 @@ class Runtime:
                     if delivery["thread_ref"]:
                         document = self.thread(current, agent, delivery["thread_ref"])
                         intent["thread_before"] = document["metadata"]["revision"]
-                        intent["reply_count_before"] = len(
-                            re.findall(
-                                r"^\*\*\["
-                                + re.escape(agent["name"])
-                                + r",\s*\d{4},\s*\d{4}\]\*\*",
-                                document["markdown"],
-                                re.M | re.I,
-                            )
-                        )
+                        intent["reply_count_before"] = replies(document["markdown"], agent["name"])
                         self.store.put(
                             "delivery_input", delivery["delivery_id"], intent
                         )

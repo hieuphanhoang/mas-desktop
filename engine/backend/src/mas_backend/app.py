@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
 from .adapters import HARNESSES
+from .attention_routes import install_attention_routes
 from .capabilities import host_capabilities, probe_capabilities
 from .chat_routes import install_chat_routes
 from .common import Problem, digest, stamp, token
@@ -380,6 +381,7 @@ def create_app(state_dir: Path, contract_dir: Path, static_dir: Path | None = No
         return dict(items=items, next_cursor=next_cursor, sources=sources)
 
     install_routes(app, runtime, events, body, mutation, mutation_response)
+    install_attention_routes(app, runtime, body, mutation)
     install_connection_routes(app, runtime, body, mutation, mutation_response)
     install_chat_routes(app, runtime, events, body, mutation_response)
     install_mcp_routes(app, runtime, body, mutation, mutation_response, settings_home)

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MAS slice-1 API
-  version: 0.10.1
+  version: 0.11.0
   description: |
     One local machine, loopback
     only, no login screen. GET /session opens an Owner session (HttpOnly
@@ -997,6 +997,50 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/Project'}
         default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/lead:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}]
+    get:
+      operationId: getProjectLead
+      security: [{LocalSession: []}]
+      summary: Who gets the Owner's requests for this project
+      description: |
+        The Owner's choice. Without one it is the first member in the team order that
+        has a log. A chosen lead that left the team or its logs is never replaced by
+        somebody else: agent_id is null and problem says why.
+      responses:
+        '200':
+          description: The lead, or why there is none.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectLead'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: chooseProjectLead
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Choose the lead of this project
+      description: |
+        Kept in the MAS database, not in the project's configuration, so work that
+        waits in a queue stays valid. null takes the choice back. 422 invalid_lead
+        unless the agent is a member that has a log. Send a request with sendMessage
+        to the agent that this route names.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agent_id]
+              properties:
+                agent_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+      responses:
+        '200':
+          description: The lead after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectLead'}
+        default: {$ref: '#/components/responses/Error'}
   /projects/{project_id}/agents:
     parameters: [{$ref: '#/components/parameters/ProjectId'}]
     get:
@@ -1392,6 +1436,60 @@ paths:
                   items: {type: array, items: {$ref: '#/components/schemas/ThreadSummary'}}
                   next_cursor: {$ref: '#/components/schemas/NullableCursor'}
                   sources: {type: array, items: {$ref: '#/components/schemas/LogView'}}
+        default: {$ref: '#/components/responses/Error'}
+  /attention:
+    get:
+      operationId: listAttention
+      security: [{LocalSession: []}]
+      summary: Work that stopped and needs the Owner, over all projects
+      description: |
+        One entry per problem, newest first, however often this is asked. MAS works
+        the entries out from the present state, so an entry goes away when its problem
+        is solved: the thread no longer waits for that agent, newer work for the same
+        agent and thread took over, the queue goes on, the log can be read again, or a
+        new lead was chosen. Questions of agents stay in /inbox.
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+      responses:
+        '200':
+          description: The unsolved problems that the Owner did not dismiss.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/AttentionItem'}}
+                  next_cursor: {$ref: '#/components/schemas/NullableCursor'}
+        default: {$ref: '#/components/responses/Error'}
+  /attention/{attention_id}/dismiss:
+    parameters:
+      - name: attention_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Id'}
+    post:
+      operationId: dismissAttention
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Hide one entry for as long as its problem lasts
+      description: |
+        Solves nothing. A later problem of the same kind gets a new entry. 404 when
+        this entry is gone already or has changed.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '200':
+          description: The entry is hidden.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [attention_id, dismissed]
+                properties:
+                  attention_id: {$ref: '#/components/schemas/Id'}
+                  dismissed: {const: true}
         default: {$ref: '#/components/responses/Error'}
   /projects/{project_id}/events:
     parameters: [{$ref: '#/components/parameters/ProjectId'}]
@@ -2467,6 +2565,43 @@ components:
               author: {type: string}
               timestamp: {type: string, format: date-time}
               subject: {type: string}
+    ProjectLead:
+      type: object
+      additionalProperties: false
+      required: [agent_id, name, chosen, problem]
+      properties:
+        agent_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}], description: Null when nobody can get a request.}
+        name: {type: [string, 'null'], maxLength: 80}
+        chosen: {type: boolean, description: False while the first member with a log is used.}
+        problem: {type: [string, 'null'], maxLength: 2000, description: Why the chosen lead cannot be used any more.}
+    AttentionItem:
+      type: object
+      additionalProperties: false
+      required: [attention_id, kind, project_id, project_name, agent_id, agent_name, thread_ref, thread_title, log_id, delivery_id, run_id, reason, waiting_count, since]
+      properties:
+        attention_id: {$ref: '#/components/schemas/Id'}
+        kind:
+          type: string
+          description: |
+            missing_reply: the run ended, but its thread still waits for the agent.
+            run_failed: the work failed; run_id is null when it never started.
+            run_unknown: MAS cannot tell whether the agent still works.
+            queue_paused: requests wait behind a paused queue, or a run could not
+            start because of its connection. log_unavailable: threads and questions of
+            this project may be missing. lead_missing: the chosen lead is gone.
+          enum: [missing_reply, run_failed, run_unknown, queue_paused, log_unavailable, lead_missing]
+        project_id: {$ref: '#/components/schemas/Id'}
+        project_name: {type: string}
+        agent_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        agent_name: {type: [string, 'null'], description: The agent's ID when it left the team.}
+        thread_ref: {anyOf: [{$ref: '#/components/schemas/ThreadRef'}, {type: 'null'}]}
+        thread_title: {type: [string, 'null']}
+        log_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        delivery_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        run_id: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}], description: The run to look at.}
+        reason: {type: [string, 'null'], maxLength: 2000, description: 'As in Delivery, or in words for a log or a lead.'}
+        waiting_count: {type: integer, minimum: 0, description: Requests that wait behind this problem.}
+        since: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}]}
     ServiceStatus:
       type: object
       additionalProperties: false
