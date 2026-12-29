@@ -165,6 +165,11 @@ try {
   await until("the end of the run", async () => (await app.api("GET", `${ids.url}/calls/${long}`)).body.process_outcome === "succeeded", 60_000);
   step("a silent upgrade while an agent worked changed nothing, and the agent finished");
 
+  // A request that waits over the upgrade. The queue is paused, so that it cannot start before.
+  const lane = `${ids.url}/agents/${ids.agent}`;
+  assert.equal((await app.api("POST", lane + "/stop")).status, 200);
+  const waiting = (await app.api("POST", lane + "/message", { text: "Look at src after the upgrade.", log_id: ids.log })).body.delivery_id;
+
   // ---- upgrade
   assert.equal(await setup(newer), 0);
   assert.equal(await app.ended(), 0);
@@ -179,9 +184,29 @@ try {
   assert.ok(copies[0].startsWith(`registry-${version(older)}-`));
   step(`upgraded the open app to ${version(newer)}: it quit first, the data is there, and so is ${copies[0]}`);
 
-  // ---- an older version on newer data
-  assert.equal(await setup(older), 0);
+  // ---- what the older version left, with the new one
+  const got = async (url) => (await app.api("GET", url)).body;
+  assert.equal((await got(`${ids.url}/calls/${waiting}`)).state, "queued");
+  assert.equal((await app.api("POST", lane + "/resume-queue")).status, 200);
+  await until("the end of the run", async () => (await got(`${ids.url}/calls/${waiting}`)).process_outcome === "succeeded");
+  const used = (await got("/usage?period=week")).items;
+  assert.deepEqual([used.reduce((sum, i) => sum + i.runs, 0), used.some((i) => i.model === null)], [3, true]);
+  await app.page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Inbox" }).click();
+  await app.page.getByRole("list", { name: "Needs attention" }).getByText(/did not reply/).first().waitFor();
+  step("a request that waited over the upgrade ran, and the older runs are in Usage and in the Inbox");
+
+  const hour = String((new Date().getUTCHours() + 22) % 24).padStart(2, "0"); // far away in every time zone of a project
+  const kept = { text: "Look at src.", repeats: "daily", weekday: null, local_time: `${hour}:00` };
+  assert.equal((await app.api("POST", ids.url + "/notes", { kind: "note", text: "Kept ✓" })).status, 201);
+  const { body: plan } = await app.api("POST", ids.url + "/schedules", kept);
+  assert.equal((await app.api("POST", `${ids.url}/schedules/${plan.schedule_id}/enable`, { setup_id: plan.setup_id })).body.state, "enabled");
+
+  // ---- an older version on newer data. The open app asks first, because it would miss a scheduled request
+  const back = setup(older);
+  await dialog("MAS Desktop", 0); // Quit
+  assert.equal(await back, 0);
   assert.equal(await app.ended(), 0);
+  assert.equal(app.log().filter((e) => e.event === "answer").at(-1).answer, "finish");
   app = await new Installed().spawn();
   await dialog("MAS Desktop", 3); // Quit
   assert.equal(await app.ended(), 0);
@@ -189,6 +214,8 @@ try {
   assert.equal(await setup(newer), 0);
   app = await new Installed().start();
   assert.equal((await app.api("GET", "/projects")).body.items.length, 2);
+  assert.deepEqual([(await got(ids.url + "/notes")).items.map((n) => n.text), (await got(ids.url + "/schedules")).items.map((s) => s.state)], [["Kept ✓"], ["enabled"]]);
+  assert.equal((await app.api("POST", `${ids.url}/schedules/${plan.schedule_id}/pause`)).body.state, "paused");
   step("the older version refused the newer data, and the newer one still works");
 
   // ---- uninstall, the way Windows Settings starts it

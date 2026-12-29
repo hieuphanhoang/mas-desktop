@@ -20,6 +20,7 @@ the agents, and answering them.
 |---|---|
 | **Project** | A folder (and optional extra working folders) that MAS manages. |
 | **Agent** | One AI session with a name, a tool (its *harness*), a model, a role, and the folders it owns. |
+| **Lead** | The member of a project that gets your requests and settles technical questions. |
 | **Level** | A label for grouping agents on the Agents page, for example "L1 program", "L2 team leads", "L3 workers". |
 | **Log** | A `.handoff/` folder: `ROSTER.md` (who owns what), `PROTOCOL.md` (the rules), `INDEX.md` (what is waiting on whom) and `threads/`. |
 | **Thread** | One topic in a log. `AGENT-001` is between agents; `ASK-001` is a question to you, always with a recommendation. |
@@ -163,8 +164,11 @@ the folder's layout by fixed rules; no model is asked unless you request a
 [suggestion](#ask-ai-for-a-team-optional).
 
 1. **Folder** - enter the root folder (`D:/projects/app` or `/home/me/app`) and click **Inspect
-   folder**. MAS reads the top level only and writes nothing.
-2. **Team** - pick a preset and adjust it. Names, tools, models and owned paths can all be edited.
+   folder**. MAS reads the top level only and writes nothing. A folder that is open in the Workspace
+   and has no team yet works too.
+2. **Team** - pick a preset or [a team that you saved](#save-a-team-for-other-folders) and adjust it.
+   Names, roles, tools, connections, models and owned paths can all be edited, and
+   [**Recommend**](#let-mas-recommend-a-model) suggests a model.
 
    | Preset | Agents |
    |---|---|
@@ -175,7 +179,8 @@ the folder's layout by fixed rules; no model is asked unless you request a
    MAS uses the tools it finds on this computer. With none available, the preset uses `relay`
    agents, whose messages you paste yourself. Codex agents start without network access; allowing it
    is a separate tick box, because it opens the network to any host.
-3. **First task** - optional. Leave it empty to set up the team only.
+3. **First task** - optional. It goes to the **lead**, which you choose there when the team has more than
+   one member. Leave it empty to set up the team only.
 4. **Launch** - MAS registers the project, shows every file it will write, writes them when you click
    **Apply these files**, and sends the first task when you click **Send**. Until then no agent has
    been started.
@@ -185,6 +190,30 @@ continues where it stopped and never repeats a step that already happened. Once 
 and no task is left to send, it starts fresh.
 
 Network folders and paths that go through symbolic links or junctions are refused.
+
+### Save a team for other folders
+
+**Save as template** in the editor of a project saves its team, and Quick Task then offers it beside the
+presets.
+
+| | |
+|---|---|
+| Kept | Roles, levels, who may call whom, the lead, models, effort, the name of each connection, and folders inside the project. |
+| Not kept | Keys, sessions, conversations, permissions, MCP servers, folders outside the project, and what you changed in the instruction files. |
+
+When you choose a saved team, MAS compares it with the new folder before anything is registered. It names
+each folder that the team expects and that is not there, and each connection that cannot be used on this
+computer. You decide about both. Nothing leads back to the old project.
+
+### Let MAS recommend a model
+
+**Recommend**, beside the model in Quick Task and in the settings of a new chat, suggests a model, its
+effort and a connection for the kind of work, with the reason and what pays for it. Nothing changes until
+you click **Use it**. MAS works it out on this computer by fixed rules, so your request is sent nowhere for
+it. The models come from the list that each tool offers.
+
+MAS keeps the connection in use if it is ready, else it takes another subscription. It never picks an API
+key or opencode for you, because each use of them can cost money. If nothing fits, it says why.
 
 ### Ask AI for a team (optional)
 
@@ -303,6 +332,11 @@ prompt file is kept (the preview warns that it differs) and the agent keeps usin
 
 **Send a first task** from Quick Task, as above, or:
 
+**Write to the lead.** You find this on the page of a project, and as **New request** in the Inbox. The
+page shows who gets the request and which notes go with it before you send it. MAS writes your words,
+unchanged, as a new thread and wakes the lead with it. If the lead is busy, the request waits. You choose
+the lead on the page of the project; without a choice it is the first member with a log.
+
 **Chat with an agent.** Open **Agents**, click the agent's lane, open the **chat** tab, pick
 the log and write your request. MAS writes your words, unchanged, as a new thread and wakes the
 agent with it. Further messages from the same chat box go into the same thread. To carry on an
@@ -328,6 +362,44 @@ From there the agents work on their own:
   a busy agent is never started twice, and if you have an agent's session open yourself in a
   terminal, MAS waits instead of starting a second copy.
 - Limits stop runaway chains: calls beyond the chain depth or count are refused.
+
+### Notes for every run
+
+**Notes for agents** on the page of a project holds decisions, constraints and testing instructions. Write
+a note there, or press **Pin** at a comment in **Threads**; the note then links to that comment. Every run
+of every agent in the project gets the notes beside your request, never inside it. Chats do not get them.
+
+A project holds at most 12 notes of 600 characters. The next run gets what you change, switch off or
+remove. An agent that goes on with its session may still remember the old words, so every run also says that
+only the present list counts. The notes are in the database of MAS, not in your folder, and a saved team
+does not take them along.
+
+### Scheduled requests
+
+Under **Scheduled requests** on the page of a project, MAS sends a request to the lead every day or every
+week, in the time zone of the project.
+
+1. **Schedule a request** - write it and choose the day and time. It starts paused.
+2. **Check and enable** - see the next run, who gets it, the model, the connection, what pays for it, and the
+   notes that go with it. **Run once now** sends it once, so that you can read the answer first.
+3. **Enable** - you approve exactly what you see there.
+
+Then:
+
+- **MAS sends it only while it runs.** A time that passes while MAS is closed or the computer sleeps is
+  never made up for by itself. The Inbox shows it once, and you run it or leave it.
+- **One request at a time.** If the lead is busy, the request waits in the queue. While it waits, the next
+  planned time is left out.
+- **A change stops it.** If the lead, the team, a model, a connection, the notes or the time zone changes,
+  nothing is sent until you check and enable it again. MAS never takes another model or connection
+  instead.
+- **Clock changes.** A local time that does not exist on a day is left out, and one that comes twice counts
+  once.
+- **Run now** sends it once more. **Pause**, **Edit** and **Delete** take back a request that still waits; a
+  run that has started goes on.
+
+A project holds at most ten. The lead must be an agent that MAS starts, so neither `relay` nor one that you
+run yourself.
 
 ---
 
@@ -395,7 +467,13 @@ New sessions are named `<project> / <agent>`, so they are easy to find in your o
 session list. Sessions created before this naming keep their old titles.
 
 **Threads** - every log of the project: "Awaiting owner", "Open", "Conversation history" and
-"All", and each thread rendered in full.
+"All", and each thread rendered in full. Its **Summary** shows the request, the latest reply, linked
+changes, tests, review and your decision, each with a link to the comment it is from:
+
+- It only quotes. "Tests pass" stays the report of an agent; pasted output or a linked file is evidence.
+- A verdict counts as a review only from a member that did not report work of its own in the thread.
+- **Accept the result** is your decision. Only MAS keeps it: it writes nothing into the thread and starts
+  no agent. When somebody writes in the thread later, the summary says so.
 
 **Connections** - what pays for the work of each agent. A connection is the sign-in of a tool (your
 subscription) or an API key of your own:
@@ -405,6 +483,11 @@ subscription) or an API key of your own:
 - **API keys**: the provider bills them per use, apart from your subscriptions. MAS keeps a key only in
   Windows Credential Manager, never shows it again, and sends it only to the address you entered it
   for. **Test** asks the provider for its list of models, which is free.
+- **Usage**: agent runs, chat turns, reported tokens and charges of today or the last seven days, by
+  project, connection or model, and what is left of the limits of a subscription. MAS shows what the tools
+  and providers report and calculates no prices. A missing value is **Unavailable**, and a total without
+  all its parts is marked **partial**. Today only Claude Code names its limits, and only OpenRouter names
+  what a request cost.
 - **What each agent type can do on this computer**: versions, permission profiles, and how far the
   guards reach for each tool, exactly as MAS can verify it.
 
@@ -447,6 +530,22 @@ If a log cannot be read (missing, unreadable or out of date), the inbox lists it
 An empty inbox means nothing is waiting only when there is no such warning; otherwise questions in
 that log may be hidden.
 
+### Needs attention
+
+Below the questions, the Inbox lists work that stopped in any project, with one entry for each problem:
+
+| Entry | What you can do |
+|---|---|
+| An agent did not reply, or its run failed | Open the run, or write to the lead |
+| MAS cannot tell whether an agent still works | Open the agent and free it when it has stopped |
+| The queue of an agent is paused while requests wait | **Resume queue**. If a sign-in was the reason, look at **Connections** first |
+| A log cannot be read | Open the project |
+| The project needs a new lead | Choose one |
+| A scheduled request was missed, or could not be sent | **Run it now**, or leave it |
+| A scheduled request waits for your approval | **Check it** |
+
+An entry goes away when its problem is solved. **Dismiss** only hides it.
+
 ### Review files next to the answer
 
 **Review files** shows the Git changes of one project folder beside the question. It only reads; it
@@ -479,7 +578,8 @@ The **Workspace** page shows folders of this computer and lets you read and edit
 MAS Desktop opens on this page.
 
 - **Open folder** adds a folder; **From a project** adds one that MAS already knows. A folder that no
-  project knows yet becomes a project without agents. Nothing is written into the folder.
+  project knows yet becomes a project without agents, and Quick Task can give it a team later. Nothing is
+  written into the folder.
 - Build output, dependencies and Git data are hidden until you choose **Show hidden**. **Ctrl+P** finds
   a file by a part of its name, **Ctrl+F** searches in the file.
 - Text files up to 5 MiB open. The line below the text shows the encoding and the line endings. When
@@ -500,8 +600,9 @@ or delete files.
 
 **Chat** (Ctrl+J) answers questions about the opened folder, through a sign-in or an API key.
 
-- Choose who answers, the model and the effort when you start a chat. **Change** does it later. Each
-  answer names its connection, the login that was really used, and the model.
+- Choose who answers, the model and the effort when you start a chat, or let MAS
+  [recommend](#let-mas-recommend-a-model) them. **Change** does it later. Each answer names its
+  connection, the login that was really used, and the model.
 - **Ctrl+L** adds the selected lines to the question, or the whole file if nothing is selected. **What
   will be sent** shows the exact text before you send it.
 - A chat can read the folder, never change it, and each step it takes is shown. Paths such as
@@ -527,6 +628,9 @@ or delete files.
 | An action fails with `unsupported_capability` | Read the message. Usual causes: the tool is not installed or failed its check (see **Connections**), MAS was started without `--real-adapters`/`--fake-adapter`, tmux is missing on macOS or Linux, the permission profile is not available for that tool, or the tool is planned (Gemini CLI). |
 | A run or answer fails with `login_unclear` or `sign_in_needed` | The tool would not use the login you chose, or MAS could not tell. Nothing was sent. Look at **Connections**, sign in there, then resume the agent's queue. |
 | An agent or a chat waits because MAS "tests" the installed version of a tool | After an update of a tool MAS first tests that version in a made-up folder, without a model and for free. This takes up to a minute. If the test fails, that version is not started; `mas check-clis` shows the reasons. |
+| A scheduled request "waits for you" | Something that you approved has changed. The page of the project says what. **Check and enable** it again. |
+| A scheduled request was "missed" | MAS was closed at that time, or the computer slept. Nothing was sent. |
+| A request is refused with `not_queued` | It is written in the thread that the message names, but its agent did not get it, for example because its queue is full. Look at the thread before you send it again, or call the agent about it. |
 | **Suggest with AI** fails with `adapter_disabled` | MAS was started without `--real-adapters`. Restart it with that flag, or use a preset. |
 | The Codex `member` agent cannot call others | Check the permission profiles on the **Connections** page: the profile must show "network on". |
 | "Another MAS service owns this state directory" | MAS already runs on that folder. Use `mas web` to open it, or give another `--state-dir` and `--port`. |
@@ -556,10 +660,10 @@ or delete files.
   instructions require the agent to ask you in an `ASK-` thread first. MAS does not block these
   commands itself, and an agent with network access (Codex `member`) technically could run them,
   so give that profile only to agents you trust.
-- Every model turn uses your provider quota. MAS never falls back to another model.
+- Every model turn uses your provider quota. MAS never falls back to another model. A scheduled request
+  uses quota while nobody watches: read its answer once before you enable it.
 - One computer only in this version. A Gemini CLI adapter (Gemini models already work through
-  opencode), scheduled rituals (for example a weekly review) and cross-folder write leases are
-  planned.
+  opencode) and cross-folder write leases are planned.
 - MAS Desktop, a window with a Workspace around this same service, is in the folder above this one.
   It starts the service with `mas serve --shell` (see `docs/contract/README.md`).
 
