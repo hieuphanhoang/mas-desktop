@@ -1,6 +1,8 @@
 # agy 1.6.4: Phase 0 results
 
-2026-12-25, Windows 11. Model `gemini-4-hydrogen-low`, 8 model runs ([model-runs.md](model-runs.md)). Everything else was free.
+> The test code and raw logs were removed on 2026-12-29. The code is in the Git tag `v0.1.2`, in `spikes/cli-agy/`.
+
+2026-12-25, Windows 11. Model `gemini-4-hydrogen-low`, 8 model runs (`model-runs.md`). Everything else was free.
 
 | Part | Result |
 |---|---|
@@ -53,7 +55,7 @@ This corrects the fact in the session request that headless agy refuses every to
 
 ## 3. MCP isolation
 
-Checked with [marker_mcp.py](marker_mcp.py), which writes a line when it is really started.
+Checked with `marker_mcp.py`, which writes a line when it is really started.
 
 | Session | Chosen server | "Global" server | Project plugin's server |
 |---|---|---|---|

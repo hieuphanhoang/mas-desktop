@@ -1,6 +1,6 @@
 # Phase 0 results
 
-Tested on 2026-12-25 on the owner's PC (Windows 11 Pro). The tests are the six in [PLAN.md](../PLAN.md), section 5. Test code and raw results are in [spikes/](../spikes/).
+Tested on 2026-12-25 on the owner's PC (Windows 11 Pro). The tests are the six in [PLAN.md](../PLAN.md), section 5. The test code was removed on 2026-12-29; it is in the Git tag `v0.1.2`, in `spikes/`.
 
 | Test | Result | In short |
 |---|---|---|
@@ -24,7 +24,7 @@ The two tests that decide whether Phase 1 may start, *window + engine* and *addr
 
 ## 1. Window + engine: PASS
 
-`node window-engine.mjs` in [spikes/shell/](../spikes/shell/), with a real Electron window, a patched copy of the engine, a stand-in agent process and a stand-in terminal.
+`node window-engine.mjs` in `spikes/shell/`, with a real Electron window, a patched copy of the engine, a stand-in agent process and a stand-in terminal.
 
 | Case | What was seen |
 |---|---|
@@ -40,7 +40,7 @@ The terminal survived every quit and crash. How it works: the engine reads a pri
 
 ## 2. Address and session: PASS
 
-`node address-session.mjs` in [spikes/shell/](../spikes/shell/).
+`node address-session.mjs` in `spikes/shell/`.
 
 - **Settings:** the theme and the layout were still there after a restart on the same port.
 - **Live updates:** a change made elsewhere reached the page after 13 ms.
@@ -50,7 +50,7 @@ The terminal survived every quit and crash. How it works: the engine reads a pri
 
 ## 3. Packaging: PASS here, NOT PROVEN on a clean Windows
 
-[Details](../spikes/packaging/RESULTS.md). A folder with its own Python, MAS and `uv` started offline in 1.1 s, without Python, Node or `uv` on PATH. `mas call` from an agent and thread replies worked. All 17 checks passed in four set-ups, also in folders with spaces and non-English letters.
+[Details](phase-0/packaging.md). A folder with its own Python, MAS and `uv` started offline in 1.1 s, without Python, Node or `uv` on PATH. `mas call` from an agent and thread replies worked. All 17 checks passed in four set-ups, also in folders with spaces and non-English letters.
 
 - Size: 124 MiB on disk, 28 MiB compressed. Half of that is `uv.exe`, which can be left out later.
 - Not proven: a PC that never had Python or the Visual C++ runtimes, and what Windows SmartScreen says about unsigned programs.
@@ -58,7 +58,7 @@ The terminal survived every quit and crash. How it works: the engine reads a pri
 
 ## 4. `agy`: PASS
 
-[Details](../spikes/cli-agy/RESULTS.md).
+[Details](phase-0/agy.md).
 
 | | ACP | `-p --no-server` |
 |---|---|---|
@@ -73,7 +73,7 @@ One point is **NOT PROVEN**: a rule that allows a command for a single `-p` run.
 
 ## 5. Which login pays: PASS with a check before each run
 
-Details: [Claude, Codex, opencode](../spikes/cli-login-mcp/RESULTS.md), [agy](../spikes/cli-agy/RESULTS.md). Only fake key values were used.
+Details: [Claude, Codex, opencode](phase-0/logins-and-mcp.md), [agy](phase-0/agy.md). Only fake key values were used.
 
 | CLI | Check that tells the truth | What goes wrong without it |
 |---|---|---|
@@ -86,7 +86,7 @@ Not proven: runs with a real API key, a Codex login kept in the system keyring o
 
 ## 6. MCP isolation: PASS with new start options
 
-`uv run --no-project recommended.py` in [spikes/cli-login-mcp/](../spikes/cli-login-mcp/) is free and takes about 20 seconds. It starts each CLI in a project folder that tries to interfere, with one global server, one project server and one chosen server:
+`uv run --no-project recommended.py` in `spikes/cli-login-mcp/` is free and takes about 20 seconds. It starts each CLI in a project folder that tries to interfere, with one global server, one project server and one chosen server:
 
 | CLI | Servers started with today's commands | With the new options |
 |---|---|---|
