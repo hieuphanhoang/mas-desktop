@@ -76,6 +76,7 @@ export type AgentConnection = S["AgentConnection"];
 
 // The lead, and work that needs the Owner (contract 0.11.0)
 export type ProjectLead = S["ProjectLead"];
+export type ThreadAcceptance = S["ThreadAcceptance"];
 export type AttentionItem = S["AttentionItem"];
 
 export type IndexSection = NonNullable<operations["getLogIndex"]["parameters"]["query"]>["section"];

@@ -1175,6 +1175,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/logs/{log_id}/threads/{thread_id}/acceptance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                log_id: components["parameters"]["LogId"];
+                thread_id: components["parameters"]["ThreadId"];
+            };
+            cookie?: never;
+        };
+        /** Whether the Owner accepted the result of this thread */
+        get: operations["getThreadAcceptance"];
+        /**
+         * Accept the result of this thread, or take that back
+         * @description Kept in the MAS database. It writes nothing into the thread and starts no agent,
+         *     and no reply, verdict or status of an agent ever sets it. 409 revision_conflict
+         *     when the thread is not the one that the Owner read.
+         */
+        put: operations["acceptThread"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/logs/{log_id}/threads/{thread_id}/reply": {
         parameters: {
             query?: never;
@@ -2104,6 +2131,11 @@ export interface components {
             chosen: boolean;
             /** @description Why the chosen lead cannot be used any more. */
             problem: string | null;
+        };
+        ThreadAcceptance: {
+            accepted_at: components["schemas"]["Timestamp"] | null;
+            /** @description False when nothing was accepted or somebody wrote in the thread since. */
+            current: boolean;
         };
         AttentionItem: {
             attention_id: components["schemas"]["Id"];
@@ -4605,6 +4637,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadDocument"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadAcceptance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                log_id: components["parameters"]["LogId"];
+                thread_id: components["parameters"]["ThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Owner's own decision, or none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadAcceptance"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    acceptThread: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                log_id: components["parameters"]["LogId"];
+                thread_id: components["parameters"]["ThreadId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    revision: components["schemas"]["Revision"];
+                    accepted: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The decision after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadAcceptance"];
                 };
             };
             default: components["responses"]["Error"];

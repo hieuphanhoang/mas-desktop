@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
+from .acceptance import install_acceptance_routes
 from .adapters import HARNESSES
 from .attention_routes import install_attention_routes
 from .capabilities import host_capabilities, probe_capabilities
@@ -382,6 +383,7 @@ def create_app(state_dir: Path, contract_dir: Path, static_dir: Path | None = No
 
     install_routes(app, runtime, events, body, mutation, mutation_response)
     install_attention_routes(app, runtime, body, mutation)
+    install_acceptance_routes(app, runtime, body, mutation)
     install_connection_routes(app, runtime, body, mutation, mutation_response)
     install_chat_routes(app, runtime, events, body, mutation_response)
     install_mcp_routes(app, runtime, body, mutation, mutation_response, settings_home)

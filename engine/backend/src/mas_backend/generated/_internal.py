@@ -827,6 +827,17 @@ class VcsCommits(BaseModel):
     items: list[Item] = Field(..., max_length=50)
 
 
+class ThreadAcceptance(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    accepted_at: Timestamp | None
+    current: bool = Field(
+        ...,
+        description='False when nothing was accepted or somebody wrote in the thread since.',
+    )
+
+
 class Kind7(StrEnum):
     missing_reply = 'missing_reply'
     run_failed = 'run_failed'

@@ -1169,6 +1169,8 @@ class Runtime:
             "Your roster command for calling another member is `mas call <agent> --thread <ID> [--log <id>] [--note TEXT]`; reply with `mas handoff reply <ID> --frm YOUR_NAME --body-file reply.md --status answered` in the folder that contains .handoff. Start it exactly like that, without changing into .handoff: apart from `uv run --no-project .handoff/handoff.py` in place of `mas handoff`, no other form is allowed. "
             "Use the thread ID (for example AGENT-004), not its file path, as <ID>. Save reply.md inside a path you own; never hand-edit the shared log or invent a timestamp. "
             "Report what happened after you act; if an action fails, say so in the thread. "
+            "When you report finished work, name the changed files or commits, and paste the end of the test output or name its file; if no test was run, say so. "
+            "When you review work of another member, give your verdict on a line of its own: `Verdict: approved` or `Verdict: changes requested`. "
         )
         if delivery["purpose"] == "notification":
             instructions += "The Owner answered the referenced ASK. This is a notification; no reply in that ASK is required. Read the answer and reorient without inventing work.\n"

@@ -19,7 +19,7 @@ export function parseBlocks(src: string): Block[] {
   while (i < lines.length) {
     const line = lines[i];
     if (line.trim() === "") { i++; continue; }
-    const fence = /^```\s*(\w*)/.exec(line);
+    const fence = /^```\s*(\w*)[^`]*$/.exec(line); // "```npm test```" on one line is no block
     if (fence) {
       const buf: string[] = [];
       i++;

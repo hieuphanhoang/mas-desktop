@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useLogIndex, useLogs, useThread } from "../api/queries";
-import type { HistoryRow, IndexSection, ThreadRef, ThreadSummary } from "../api/types";
+import { threadKey, type HistoryRow, type IndexSection, type ThreadRef, type ThreadSummary } from "../api/types";
 import { Markdown } from "../lib/markdown";
+import { splitThread } from "../lib/threadSummary";
 import { ProjectPicker } from "../components/ProjectPicker";
+import { ThreadSummaryPanel } from "../components/ThreadSummary";
 import { Empty, ErrorNote, FreshnessNote, Loading, StatusPill, fmtTime } from "../components/ui";
 
 const SECTIONS: { id: IndexSection; label: string }[] = [
@@ -46,7 +48,7 @@ export function ThreadsPage() {
         {index.data && section !== "history" && <ThreadList items={index.data.items as ThreadSummary[]} selected={ref} />}
       </aside>
       <div className="split__main">
-        {ref ? <ThreadView r={ref} /> : <Empty>Select a thread.</Empty>}
+        {ref ? <ThreadView key={threadKey(ref)} r={ref} /> : <Empty>Select a thread.</Empty>}
       </div>
     </section>
   );
@@ -89,11 +91,17 @@ function History({ rows }: { rows: HistoryRow[] }) {
 }
 
 export function ThreadView({ r }: { r: ThreadRef }) {
-  const q = useThread(r);
+  const q = useThread(r, true);
+  const markdown = q.data?.markdown ?? "";
+  const { head, comments, hidden } = useMemo(() => splitThread(markdown), [markdown]);
   if (q.isLoading) return <Loading />;
-  if (q.error) return <ErrorNote error={q.error} />;
-  if (!q.data) return null;
+  if (!q.data) return <ErrorNote error={q.error} />;
   const m = q.data.metadata;
+  const show = (n: number) => {
+    const comment = document.getElementById(`comment-${n}`);
+    comment?.scrollIntoView?.({ block: "start" });
+    comment?.focus({ preventScroll: true });
+  };
   return (
     <article>
       <div className="row row--between">
@@ -101,8 +109,15 @@ export function ThreadView({ r }: { r: ThreadRef }) {
         <div className="row"><StatusPill status={m.status} /><FreshnessNote f={q.data.freshness} /></div>
       </div>
       <div className="muted small">{m.type} - {m.from_name} -&gt; {m.to_name} - updated {fmtTime(m.updated_at)} - revision <code>{m.revision}</code></div>
+      <ErrorNote error={q.error} />
       {m.parse_errors.length > 0 && <ul className="note note--warn">{m.parse_errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
-      <Markdown source={q.data.markdown} />
+      {r.thread_id.startsWith("AGENT-") && <ThreadSummaryPanel r={r} comments={comments} hidden={hidden} to={m.to_name} revision={m.revision} onShow={show} />}
+      <Markdown source={head} />
+      {comments.map((c) => (
+        <section key={c.n} id={`comment-${c.n}`} className="comment" tabIndex={-1} aria-label={`Comment ${c.n} by ${c.name}`}>
+          <Markdown source={c.source} />
+        </section>
+      ))}
     </article>
   );
 }
