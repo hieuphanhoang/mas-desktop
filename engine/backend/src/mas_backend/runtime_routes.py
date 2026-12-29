@@ -57,12 +57,7 @@ def install_routes(app, runtime, events, body, mutation, mutation_response):
                 if data["log_id"] not in agent["log_ids"]:
                     raise Problem(403, "forbidden", "Target is not a member of that log.")
                 receipt = runtime.handoff.append(record, data["log_id"], data["text"], target=agent["name"])
-            try:
-                delivery = runtime.enqueue(project_id, agent_id, "message", dict(thread_ref=receipt["thread_ref"]))
-            except Exception:
-                raise Problem(409, "uncertain", "Owner message appended but enqueue failed; reconcile instead of reappending.")
-            runtime.handoff.complete(receipt)
-            return dict(status=202, body=delivery)
+            return dict(status=202, body=runtime.deliver(project_id, agent_id, receipt))
         return mutation(request, data, action)
 
     @app.post("/api/v1/projects/{project_id}/agents/{agent_id}/wake")

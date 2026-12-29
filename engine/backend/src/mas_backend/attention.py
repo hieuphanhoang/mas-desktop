@@ -3,10 +3,9 @@
 Only what the Owner dismissed is stored. Everything else is worked out from the present state: one problem gives
 one entry however often it is asked for, and the entry goes away when the problem is solved.
 """
-from .common import Problem, digest, encoded, stamp
+from .common import LOGIN_PROBLEMS, Problem, digest, encoded, stamp
 from .leads import lead
 from .logs import LIVE, replies
-from .runtime import LOGIN_PROBLEMS
 
 
 def key(*parts):
@@ -20,8 +19,8 @@ def after_login(work):
 
 
 class Attention:
-    def __init__(self, store, logs):
-        self.store, self.logs = store, logs
+    def __init__(self, store, logs, schedules):
+        self.store, self.logs, self.schedules = store, logs, schedules
 
     def items(self):
         """The entries to show, those without a time first and then the newest first."""
@@ -55,18 +54,27 @@ class Attention:
         project_id = config["project"]["id"]
         names = {a["id"]: a["name"] for a in config["agents"]}
 
-        def problem(kind, keys, *, agent_id=None, work=None, title=None, log_id=None, reason=None, waiting=(), since=None):
+        def problem(kind, keys, *, agent_id=None, work=None, title=None, log_id=None, reason=None, waiting=(), since=None, schedule=None):
             work = work or dict(thread_ref=None, delivery_id=None, run_id=None)
             return keys, dict(
                 attention_id=keys[0], kind=kind, project_id=project_id, project_name=config["project"]["name"],
                 agent_id=agent_id, agent_name=names.get(agent_id, agent_id), thread_ref=work["thread_ref"], thread_title=title,
                 log_id=log_id, delivery_id=work["delivery_id"], run_id=work["run_id"], reason=reason and reason[:2000],
-                waiting_count=len(waiting), since=since)
+                waiting_count=len(waiting), since=since, schedule=schedule)
 
         chosen = lead(self.store, record)
         if chosen["problem"]:
             gone = self.store.get("project_lead", project_id)["agent_id"]
             yield problem("lead_missing", [key("lead", project_id, gone)], reason=chosen["problem"])
+        for saved, schedule in self.schedules.views(record):
+            # Without a lead the choice of a new one comes first.
+            if schedule["state"] == "changed" and not chosen["problem"]:
+                yield problem("schedule_changed", [key("schedule", project_id, saved["schedule_id"], saved["approved_at"], schedule["setup_id"])],
+                              schedule=schedule)
+            elif schedule["state"] == "enabled" and self.schedules.undecided(saved):
+                last = saved["last"]
+                yield problem("run_missed", [key("planned", project_id, saved["schedule_id"], last["planned_at"])],
+                              reason=last["reason"], since=last["planned_at"], schedule=schedule)
         # Before the setup is applied, a log of it need not exist yet.
         if record["applied_revision"] == record["revision"]:
             for log in config["logs"]:

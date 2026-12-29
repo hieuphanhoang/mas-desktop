@@ -9,7 +9,7 @@ import { OtherEngine } from "./otherEngine";
 import { APP_ID, DATA, engineMode, existingData, findEngine, INSTALLED, LOGS } from "./paths";
 import { SettingsFile, type Settings } from "./settings";
 import { createWindow, currentPlace, lockContents, lockSession, openLink } from "./window";
-import { busy, crashQuestion, finishingQuestion, otherEngineQuestion, pageCrashQuestion, pageFailedQuestion, quitQuestion, silentQuestion, startFailedQuestion, stillSilentQuestion, unsavedQuestion, waitingForOther, workers, workersAre, type Question } from "./words";
+import { busy, crashQuestion, finishingQuestion, needed, otherEngineQuestion, pageCrashQuestion, pageFailedQuestion, quitQuestion, quitScheduleQuestion, silentQuestion, startFailedQuestion, stillSilentQuestion, unsavedQuestion, waitingForOther, when, whyInTray, workers, workersAre, type Question } from "./words";
 
 const ICONS = path.join(__dirname, "../assets");
 /** The installer starts the app once more with this switch and waits: the running app then asks and quits as usual. */
@@ -22,7 +22,7 @@ let tray: Tray | null = null;
 let closing: ((closed: boolean) => void) | null = null; // set while the quit closes the window
 let quitting = false; // the Owner decided; the engine may still finish its runs
 let asking = false; // one quit question at a time
-let toldAboutTray = false;
+const toldInTray = new Set<"work" | "schedule">();
 
 function log(event: string, data: Record<string, unknown> = {}) {
   try {
@@ -197,16 +197,16 @@ async function loadPage() {
   }
 }
 
-/** The X button: while agents run, the app goes on in the tray; otherwise it ends. */
+/** The X button: while agents run or a schedule is enabled, the app goes on in the tray; otherwise it ends. */
 async function closeAsked() {
   const now = await work();
-  if (!now || !busy(now)) return quit(false, now);
+  if (!now || !needed(now)) return quit(false, now);
   win?.hide();
-  log("hidden", { runs: busy(now) });
-  if (!toldAboutTray) {
-    toldAboutTray = true;
-    tray?.displayBalloon({ title: "MAS Desktop keeps running", content: `${workersAre(now)} working. Open or quit the app with its tray icon.` });
-  }
+  log("hidden", { runs: busy(now), next_run: now.next_run?.planned_at });
+  const why = busy(now) ? "work" : "schedule";
+  if (toldInTray.has(why)) return;
+  toldInTray.add(why);
+  tray?.displayBalloon({ title: "MAS Desktop keeps running", content: whyInTray(now) });
 }
 
 /** False when the Owner goes back to unsaved text. */
@@ -230,7 +230,8 @@ async function quit(now = false, known?: Work | null) {
       if (answer === "stop") await engine?.stop(doing ? undefined : 3_000);
       return;
     }
-    const answer = engine && !doing ? await ask(silentQuestion) : doing && busy(doing) ? await ask(quitQuestion(doing)) : "finish";
+    const answer = engine && !doing ? await ask(silentQuestion)
+      : doing && needed(doing) ? await (busy(doing) ? ask(quitQuestion(doing)) : ask(quitScheduleQuestion(doing))) : "finish";
     if (answer === "stay") return;
     quitting = true;
     if (!(await closeWindow())) { quitting = false; return; }
@@ -276,6 +277,7 @@ function openTray() {
     const running = now && busy(now) ? `${workersAre(now)} working` : "No agent is working";
     tray?.popUpContextMenu(Menu.buildFromTemplate([
       { label: running, enabled: false },
+      ...(now?.next_run && !quitting ? [{ label: `Next scheduled request: ${when(now.next_run.planned_at)}`, enabled: false }] : []),
       { type: "separator" },
       ...(win ? [{ label: "Open MAS Desktop", click: show }] : []),
       { label: quitting ? "Stop now and quit" : "Quit", click: () => void quit(quitting) },

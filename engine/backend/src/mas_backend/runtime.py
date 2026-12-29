@@ -12,12 +12,13 @@ from pathlib import Path
 import re
 
 from .chats import Chats
-from .common import Problem, digest, stamp, token, utcnow
+from .common import LOGIN_PROBLEMS, Problem, digest, reason, stamp, token, utcnow
 from .config import resolve
 from .connections import Connections
 from .logs import ASK_FILE, LIVE, replies, scan_asks
 from .mcp_servers import McpServers
 from .scaffold import read_file
+from .schedules import Schedules
 from .adapters import HARNESSES, Outcome, Request, installed_adapters, uv_cache
 from .cli_versions import CliVersions
 from .platform.base import ProcessInspector, TerminalBackend, UncertainLaunch
@@ -25,15 +26,7 @@ from .platform.inspector import ExternalSessions, LIVE as LIVE_SESSION
 from . import notes, resume_window, usage
 
 TERMINAL = {"completed", "failed", "cancelled"}
-# The run did not start because of its login. Its queue waits, so the other work is not lost too.
-LOGIN_PROBLEMS = ("sign_in_needed", "login_unclear", "key_missing", "key_store_unavailable", "connection_problem",
-                  "mcp_server_problem")
 ASK_SCAN_INTERVAL = 2.0
-
-
-def reason(error):
-    """What the Owner reads about work that failed before its start."""
-    return f"{error.code}: {error.message}"[:2000] if error.code in LOGIN_PROBLEMS else error.code
 
 
 def session_label(record, agent):
@@ -57,6 +50,7 @@ class Runtime:
         self.connections = connections if connections is not None else Connections(store)
         self.chats = Chats(self)
         self.mcp = McpServers(store, self.connections)
+        self.schedules = Schedules(self)
         self.capabilities, self.fake, self.delay = capabilities, fake, delay
         self.adapters = (
             (
@@ -75,7 +69,7 @@ class Runtime:
         self.windows: TerminalBackend = resume_window.backend(store)
         self.tasks = {}
         self.pump_task = None
-        self.inventory_task = self.terminal_task = self.inbox_task = None
+        self.inventory_task = self.terminal_task = self.inbox_task = self.schedule_task = None
         self.closing = False
         self.stopping = False  # set by a clean stop: nothing new is dispatched
         for delivery in store.documents("delivery"):
@@ -612,6 +606,7 @@ class Runtime:
         allow_paused=False,
         caller=None,
         purpose="task",
+        schedule_id=None,
     ):
         record, agent = self.validate_target(project_id, agent_id)
         parent, hop, correlation = self.caller_policy(record, agent, data, caller)
@@ -713,10 +708,27 @@ class Runtime:
                 thread_before=before,
                 cancel=False,
                 caller_agent_id=caller["agent_id"] if caller else None,
+                schedule_id=schedule_id,
             ),
         )
         self.save_delivery(delivery, queued=not manual)
         self.save_status(project_id, status)
+        return delivery
+
+    def deliver(self, project_id, agent_id, receipt, schedule_id=None):
+        """Queues the Owner's request that was just written into its thread."""
+        try:
+            delivery = self.enqueue(project_id, agent_id, "message", dict(thread_ref=receipt["thread_ref"]), schedule_id=schedule_id)
+        except Problem as error:
+            # Nothing is open about this write, so the log stays free for the next one.
+            self.store.db.rollback()
+            self.handoff.complete(receipt)
+            self.store.db.commit()
+            raise Problem(409, "not_queued", f"The request is written in {receipt['thread_ref']['thread_id']}, but its agent does not get it: "
+                          f"{error.message} Look at the thread before you send it again.")
+        except Exception:
+            raise Problem(409, "uncertain", "Owner message appended but enqueue failed; reconcile instead of reappending.")
+        self.handoff.complete(receipt)
         return delivery
 
     def control(self, project_id, agent_id, action, *, confirm_stopped=False):
@@ -779,7 +791,7 @@ class Runtime:
         status.update(state="idle" if status["session_id"] else "offline",
                       active_run_id=None, reason="Owner confirmed previous process stopped.")
 
-    def cancel(self, project_id, delivery_id):
+    def cancel(self, project_id, delivery_id, before="cancelled_before_dispatch"):
         delivery = self.delivery(project_id, delivery_id)
         if delivery["state"] in TERMINAL:
             return delivery
@@ -788,7 +800,7 @@ class Runtime:
                 409, "uncertain", "Reconcile uncertain execution before cancelling."
             )
         if delivery["state"] in ("queued", "awaiting_manual"):
-            delivery.update(state="cancelled", reason="cancelled_before_dispatch")
+            delivery.update(state="cancelled", reason=before)
         else:
             intent = self.store.get("delivery_input", delivery_id)
             intent["cancel"] = True
@@ -836,10 +848,11 @@ class Runtime:
         self.inventory_task = asyncio.create_task(self.inventory()) if self.adapters else None
         self.terminal_task = asyncio.create_task(self.monitor_terminals()) if self.adapters else None
         self.version_task = asyncio.create_task(self.versions.run()) if self.versions else None
+        self.schedule_task = asyncio.create_task(self.schedules.run())
 
     async def close(self):
         self.closing = True
-        monitors = [t for t in (self.pump_task, self.inventory_task, self.terminal_task, self.inbox_task, self.version_task) if t]
+        monitors = [t for t in (self.pump_task, self.inventory_task, self.terminal_task, self.inbox_task, self.version_task, self.schedule_task) if t]
         for task in monitors:
             task.cancel()
         await asyncio.gather(*monitors, return_exceptions=True)
@@ -913,6 +926,15 @@ class Runtime:
             for delivery in self.calls(project_id):
                 if delivery["state"] != "queued":
                     continue
+                schedule = self.schedules.behind(delivery)
+                if schedule:
+                    changed = "schedule_changed" if self.schedules.changed(record, schedule) else None
+                    if delivery["reason"] != changed and "schedule_changed" in (delivery["reason"], changed):
+                        delivery["reason"] = changed
+                        self.save_delivery(delivery)
+                        self.store.db.commit()
+                    if changed:
+                        continue
                 if delivery["agent_id"] not in team:
                     # Nobody can resume the queue of an agent that left the team: its work would wait for ever.
                     delivery.update(state="failed", reason="not_found")
@@ -954,7 +976,8 @@ class Runtime:
                             self.save_delivery(delivery)
                             self.store.db.commit()
                         continue
-                    if intent["config_revision"] != current["revision"]:
+                    # The Owner approved what counts for a schedule, also after another change of the settings.
+                    if intent["config_revision"] != current["revision"] and not schedule:
                         raise Problem(
                             409,
                             "revision_conflict",

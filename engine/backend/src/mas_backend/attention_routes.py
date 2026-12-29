@@ -10,10 +10,10 @@ from .leads import choose, lead
 
 def install_attention_routes(app, runtime, body, mutation):
     store = runtime.store
-    attention = app.state.attention = Attention(store, runtime.logs)
+    attention = app.state.attention = Attention(store, runtime.logs, runtime.schedules)
 
     def shown(model, value):
-        return model.model_validate(value).model_dump(mode="json")
+        return model.model_validate(value).model_dump(mode="json", exclude_unset=True)
 
     @app.get("/api/v1/projects/{project_id}/lead")
     async def project_lead(project_id: str):

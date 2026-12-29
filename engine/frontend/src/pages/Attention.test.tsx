@@ -116,11 +116,30 @@ test("an answer that never came is checked with the identical request, and never
   await screen.findByText(/No answer arrived/);
   expect(box()).toBeDisabled();
   click("Check delivery");
-  await screen.findByText(/will not send it again/);
+  await screen.findByText(/does not send it again/);
   const [first, second] = to(SEND);
   expect(second.body).toEqual(first.body);
   expect(second.headers.get("Idempotency-Key")).toBe(first.headers.get("Idempotency-Key"));
   expect(screen.getByRole("button", { name: "Send to Alpha" })).toBeDisabled();
+});
+
+test("a request that is written but not queued is not sent again before the owner has looked", async () => {
+  let n = 0;
+  const { to } = open("/inbox?to=p", [], { [SEND]: () => (n++ ? reply(202, delivery()) : fail(409, "not_queued", "The request is written in AGENT-009, but its agent does not get it.")) });
+  await screen.findByText(/lead of P/);
+  fireEvent.change(box(), { target: { value: "Once" } });
+  click("Send to Alpha");
+  await screen.findByText(/is written in AGENT-009/);
+  expect(screen.getByText(/may be in a thread already, so MAS does not send it again/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Send to Alpha" })).toBeDisabled();
+  // Back from the thread the words are still there, and sending them now is a new request.
+  cleanup();
+  const again = open("/inbox?to=p", [], { [SEND]: () => reply(202, delivery()) });
+  await screen.findByText(/lead of P/);
+  expect(box()).toHaveValue("Once");
+  click("Send to Alpha");
+  await waitFor(() => expect(again.to(SEND)).toHaveLength(1));
+  expect(again.to(SEND)[0].headers.get("Idempotency-Key")).not.toBe(to(SEND)[0].headers.get("Idempotency-Key"));
 });
 
 test("a lead that cannot work now is named with the reason, and nothing can be sent", async () => {

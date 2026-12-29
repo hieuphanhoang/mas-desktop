@@ -32,6 +32,7 @@ import type {
   LogIndex,
   LogList,
   MessageRequest,
+  NewSchedule,
   NoteKind,
   OpenedFolder,
   OpenedSignIn,
@@ -49,6 +50,8 @@ import type {
   RunOutput,
   SaveDocumentRequest,
   SavedDocument,
+  Schedule,
+  ScheduleList,
   SuggestRosterRequest,
   TeamTemplate,
   TemplateDraft,
@@ -86,6 +89,7 @@ export const keys = {
   attention: ["attention"] as const,
   lead: (id: string) => ["lead", id] as const,
   notes: (id: string) => ["notes", id] as const,
+  schedules: (id: string) => ["schedules", id] as const,
   acceptance: (r: ThreadRef) => ["acceptance", r.project_id, r.log_id, r.thread_id] as const,
   output: (id: string, run: string, offset: string) => ["output", id, run, offset] as const,
   /** Prefix of every Git and file read of one folder: invalidate it to refresh a review. */
@@ -192,6 +196,10 @@ export const useLead = (id: string | undefined) =>
 /** What the Owner wants every agent of a project to know. */
 export const useNotes = (id: string | undefined) =>
   useQuery({ queryKey: keys.notes(id ?? ""), enabled: !!id, queryFn: async () => (await get<ProjectNoteList>(`${p(id!)}/notes`)).data });
+
+/** The requests that MAS sends by itself. That also changes without this page, so an open one asks again. */
+export const useSchedules = (id: string) =>
+  useQuery({ queryKey: keys.schedules(id), queryFn: async () => (await get<ScheduleList>(`${p(id)}/schedules`)).data, refetchInterval: 10_000 });
 
 const UNDER_WAY: Delivery["state"][] = ["queued", "dispatching", "running"];
 /** One request after it was sent, followed until it ends. */
@@ -318,10 +326,17 @@ export function useOpenFolder() {
   });
 }
 
+/** Another lead, team, connection or note changes what a scheduled request would meet, and can stop it until the Owner looks. */
+function useSetupChanged() {
+  const qc = useQueryClient();
+  return () => { for (const queryKey of [["schedules"], keys.attention]) void qc.invalidateQueries({ queryKey }); };
+}
+
 /** What the pages show about connections after one changed: names, users and states. */
 function useConnectionsChanged() {
-  const qc = useQueryClient();
+  const qc = useQueryClient(), setupChanged = useSetupChanged();
   return (id?: string) => {
+    setupChanged();
     void qc.invalidateQueries({ queryKey: keys.connections });
     void qc.invalidateQueries({ queryKey: ["agents"] });
     if (id) void qc.invalidateQueries({ queryKey: keys.connectionStatus(id) });
@@ -371,33 +386,61 @@ export function useSetAgentConnection(projectId: string, agentId: string) {
 }
 
 export function useChooseLead(id: string) {
-  const qc = useQueryClient();
+  const qc = useQueryClient(), setupChanged = useSetupChanged();
   return useMutation({
     mutationFn: async (v: { agent_id: string | null; key: string }) => (await put<ProjectLead>(`${p(id)}/lead`, { agent_id: v.agent_id }, { idempotencyKey: v.key })).data,
-    onSuccess: (lead) => { qc.setQueryData(keys.lead(id), lead); void qc.invalidateQueries({ queryKey: keys.attention }); },
+    onSuccess: (lead) => { qc.setQueryData(keys.lead(id), lead); setupChanged(); },
   });
+}
+
+/** The key of a request that must not happen twice. The same one again keeps its key for as long as it has no verdict. */
+function useOnce() {
+  const attempt = useRef<{ sent: string; key: string } | null>(null);
+  return {
+    key: (body: unknown) => {
+      const sent = JSON.stringify(body);
+      if (attempt.current?.sent !== sent) attempt.current = { sent, key: idempotencyKey() };
+      return attempt.current.key;
+    },
+    onSuccess: () => { attempt.current = null; },
+    onError: (e: unknown) => { if (outcome(e) !== "unanswered") attempt.current = null; },
+  };
 }
 
 /** Writes, changes and removes notes of a project. They count from the next run on. */
 export function useNoteActions(id: string) {
-  const qc = useQueryClient();
-  const onSettled = () => qc.invalidateQueries({ queryKey: keys.notes(id) });
+  const qc = useQueryClient(), setupChanged = useSetupChanged();
+  const onSettled = () => { setupChanged(); return qc.invalidateQueries({ queryKey: keys.notes(id) }); };
   const one = (note: string) => `${p(id)}/notes/${enc(note)}`;
-  /** The note without a verdict yet: the same words again keep their key, so it is not saved twice. */
-  const attempt = useRef<{ sent: string; key: string } | null>(null);
+  const { key: once, ...verdict } = useOnce();
   return {
     add: useMutation({
-      mutationFn: async (body: { kind: NoteKind; text: string; source?: { log_id: string; thread_id: string; comment: number } }) => {
-        const sent = JSON.stringify(body);
-        if (attempt.current?.sent !== sent) attempt.current = { sent, key: idempotencyKey() };
-        return (await post<ProjectNote>(`${p(id)}/notes`, body, { idempotencyKey: attempt.current.key })).data;
-      },
-      onSuccess: () => { attempt.current = null; },
-      onError: (e) => { if (outcome(e) !== "unanswered") attempt.current = null; },
+      mutationFn: async (body: { kind: NoteKind; text: string; source?: { log_id: string; thread_id: string; comment: number } }) =>
+        (await post<ProjectNote>(`${p(id)}/notes`, body, { idempotencyKey: once(body) })).data,
+      ...verdict,
       onSettled,
     }),
     change: useMutation({ mutationFn: async ({ key, note, ...body }: { note: string; kind: NoteKind; text: string; active: boolean; updated_at: string; key: string }) => (await put<ProjectNote>(one(note), body, { idempotencyKey: key })).data, onSettled }),
     remove: useMutation({ mutationFn: async (v: { note: string; key: string }) => (await del(one(v.note), { idempotencyKey: v.key })).data, onSettled }),
+  };
+}
+
+/** What the Owner does with a schedule. Enabling and running name the setup that the page showed. */
+export function useScheduleActions(id: string) {
+  const qc = useQueryClient();
+  const onSettled = () => {
+    for (const queryKey of [keys.attention, keys.agents(id), ["calls", id]]) void qc.invalidateQueries({ queryKey });
+    return qc.invalidateQueries({ queryKey: keys.schedules(id) });
+  };
+  const one = (schedule: string) => `${p(id)}/schedules/${enc(schedule)}`;
+  const saving = useOnce(), running = useOnce();
+  return {
+    add: useMutation({ mutationFn: async (body: NewSchedule) => (await post<Schedule>(`${p(id)}/schedules`, body, { idempotencyKey: saving.key(body) })).data, onSuccess: saving.onSuccess, onError: saving.onError, onSettled }),
+    change: useMutation({ mutationFn: async ({ schedule, ...body }: NewSchedule & { schedule: string; updated_at: string }) => (await put<Schedule>(one(schedule), body, { idempotencyKey: idempotencyKey() })).data, onSettled }),
+    remove: useMutation({ mutationFn: async (s: Schedule) => (await del(one(s.schedule_id), { idempotencyKey: idempotencyKey() })).data, onSettled }),
+    enable: useMutation({ mutationFn: async (s: Schedule) => (await post<Schedule>(`${one(s.schedule_id)}/enable`, { setup_id: s.setup_id }, { idempotencyKey: idempotencyKey() })).data, onSettled }),
+    pause: useMutation({ mutationFn: async (s: Schedule) => (await post<Schedule>(`${one(s.schedule_id)}/pause`, undefined, { idempotencyKey: idempotencyKey() })).data, onSettled }),
+    run: useMutation({ mutationFn: async (s: Schedule) => (await post<Schedule>(`${one(s.schedule_id)}/run`, { setup_id: s.setup_id }, { idempotencyKey: running.key([s.schedule_id, s.setup_id]) })).data, onSuccess: running.onSuccess, onError: running.onError, onSettled }),
   };
 }
 
@@ -479,7 +522,7 @@ export function useCreateProject() {
 }
 
 export function useUpdateProject(id: string) {
-  const qc = useQueryClient();
+  const qc = useQueryClient(), setupChanged = useSetupChanged();
   return useMutation({
     mutationFn: async (v: { config: ProjectConfig; etag: string; key: string }) =>
       (await put<ProjectRecord>(p(id), v.config, { ifMatch: v.etag, idempotencyKey: v.key })).data,
@@ -488,7 +531,7 @@ export function useUpdateProject(id: string) {
       void qc.invalidateQueries({ queryKey: keys.projects });
       // Another team can have another lead, or none.
       void qc.invalidateQueries({ queryKey: keys.lead(id) });
-      void qc.invalidateQueries({ queryKey: keys.attention });
+      setupChanged();
     },
   });
 }
@@ -503,13 +546,14 @@ export function usePreviewProject(id: string) {
 }
 
 export function useApplyProject(id: string) {
-  const qc = useQueryClient();
+  const qc = useQueryClient(), setupChanged = useSetupChanged();
   return useMutation({
     mutationFn: async (v: { previewId: string; etag: string; key: string }) =>
       (await post<ProjectRecord>(`${p(id)}/apply`, { preview_id: v.previewId }, { ifMatch: v.etag, idempotencyKey: v.key })).data,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.project(id) });
       void qc.invalidateQueries({ queryKey: keys.projects });
+      setupChanged();
     },
   });
 }

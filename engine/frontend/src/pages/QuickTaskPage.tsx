@@ -674,8 +674,8 @@ function RegisteredSteps({ projectId, launch, update, onRestart }: { projectId: 
           <>
             <ErrorNote error={errorOf(4)} />
             <div className="note note--bad">
-              The service cannot tell whether your message was written, so it will not be sent again. Look in{" "}
-              <Link to={`/threads/${projectId}`}>the project's threads</Link> first. If the thread is there, use Call on{" "}
+              Your message may be in a thread already, so it is not sent again. Look in{" "}
+              <Link to={`/threads/${projectId}`}>the project's threads</Link> first. If it is there, use Call on{" "}
               <Link to={`/agents/${projectId}`}>the agents page</Link> to point {lead?.name} at it.
             </div>
           </>

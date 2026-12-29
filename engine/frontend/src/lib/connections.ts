@@ -20,6 +20,11 @@ export const billing = ({ connection_id, kind, key_hint }: Pick<Connection, "con
   connection_id === "opencode" ? "A login stored in opencode: a subscription, or a key that is billed per use"
     : kind === "sign_in" ? "Subscription" : key_hint === null ? "Own address, without a key" : "API key, billed by the provider";
 
+/** What the Owner should know before runs that nobody watches. */
+export const runCost = (c: Pick<Connection, "connection_id" | "kind">) =>
+  c.kind === "api_key" ? "It is no subscription: its provider can bill every run."
+    : c.connection_id === "opencode" ? "They can be a subscription, or a key whose provider bills every run." : "Every run uses its quota.";
+
 /** Agents that MAS starts itself. Only these use a connection. */
 export const usesConnection = (a: Pick<AgentConfig, "harness" | "launch_mode">) =>
   a.launch_mode === "managed" && ["claude", "codex", "agy", "opencode"].includes(a.harness);

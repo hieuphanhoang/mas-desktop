@@ -30,7 +30,7 @@ export interface Launch {
   applied: boolean;
   /** The message was submitted and its outcome is not known yet: text and key are frozen. */
   sending: boolean;
-  /** The service cannot tell whether the message was written: never submit it again. */
+  /** The message is in a thread, or the service cannot tell whether it is: never submit it again. */
   uncertain: boolean;
   delivery?: Delivery;
 }
@@ -67,12 +67,12 @@ export function loadLaunch(): Launch | null {
 /**
  * What a failed mutation tells us:
  *  - "unanswered": no verdict from the service (network, proxy, still in progress): repeat with the SAME key;
- *  - "uncertain":  the service itself cannot tell whether the side effect happened;
+ *  - "uncertain":  the text is in a thread, or the service itself cannot tell: never send it again without a look;
  *  - "rejected":   a recorded refusal; the same key would only replay it, so the next try needs a new key.
  */
 export function outcome(e: unknown): "unanswered" | "uncertain" | "rejected" {
   if (!(e instanceof ApiError) || !e.body) return "unanswered";
-  if (e.code === "uncertain" || e.code === "internal_error") return "uncertain";
+  if (["uncertain", "not_queued", "internal_error"].includes(e.code)) return "uncertain";
   if (e.code === "operation_in_progress" || e.body.retryable) return "unanswered";
   return "rejected";
 }

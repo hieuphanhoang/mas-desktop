@@ -1,12 +1,12 @@
 // The lead of a project: who gets the Owner's requests, and the box that writes to it.
 import { Link } from "react-router-dom";
-import { idempotencyKey } from "../api/client";
+import { idempotencyKey, type ApiError } from "../api/client";
 import { useAgentAction, useAgents, useChooseLead, useDelivery, useLead, useProject } from "../api/queries";
 import { canLead, outcome } from "../lib/quickTask";
 import { reasonText } from "../lib/reasons";
 import { byHand, wakeBlock } from "../lib/wake";
 import { useDraft } from "../lib/draft";
-import type { AgentView } from "../api/types";
+import type { AgentView, Delivery } from "../api/types";
 import { DeliveryState } from "../pages/AgentsPage";
 import { RunNotes } from "./Notes";
 import { Button, Empty, ErrorNote, Loading } from "./ui";
@@ -49,6 +49,20 @@ function waits(a: AgentView): string | null {
   return null;
 }
 
+/** A request that was just sent, followed until it ends. */
+export function Sent({ d: first }: { d: Delivery }) {
+  const d = useDelivery(first.project_id, first.delivery_id).data ?? first;
+  return (
+    <div className="note note--ok small" role="status">
+      <div className="row">
+        {d.thread_ref && <Link to={`/threads/${d.thread_ref.project_id}/${d.thread_ref.log_id}/${d.thread_ref.thread_id}`}>{d.thread_ref.thread_id}</Link>}
+        <DeliveryState d={d} />
+        <span>{d.state === "queued" ? "It starts when the work before it is done." : reasonText(d.reason)}</span>
+      </div>
+    </div>
+  );
+}
+
 /** Writes to the lead. The Owner sees who gets it before sending, and the words stay exactly as they are. */
 export function LeadRequest({ projectId, start = "" }: { projectId: string; start?: string }) {
   const lead = useLead(projectId);
@@ -59,7 +73,6 @@ export function LeadRequest({ projectId, start = "" }: { projectId: string; star
   const place = `lead/${projectId}/${start}`;
   const [text, setText] = useDraft(place, start);
   const [key, setKey] = useDraft(`${place}/key`);
-  const sent = useDelivery(projectId, message.data?.delivery_id);
   const a = agents.data?.items.find((x) => x.config.id === lead.data?.agent_id);
   // No answer from the engine: only the identical request with the same key is safe.
   const doubt = message.isError ? outcome(message.error) : null;
@@ -78,10 +91,10 @@ export function LeadRequest({ projectId, start = "" }: { projectId: string; star
     setKey(mine);
     message.mutateAsync({ agent: a.config.id, body: { text, log_id: a.config.log_ids[0] }, key: mine }).then(
       () => { setText(""); setKey(""); },
-      (error) => { if (outcome(error) === "rejected") setKey(""); },
+      // Written but not queued is a verdict, too: the same key would only repeat it after the Owner has looked.
+      (error) => { if (outcome(error) === "rejected" || (error as ApiError).code === "not_queued") setKey(""); },
     );
   };
-  const d = sent.data ?? message.data;
   return (
     <form className="form" onSubmit={send} aria-label="Request to the lead">
       <div>To: <strong>{a.config.name}</strong> <span className="muted">(lead of {project.data?.config.project.name ?? projectId}{lead.data?.chosen ? "" : ", first member with a log"})</span></div>
@@ -93,21 +106,13 @@ export function LeadRequest({ projectId, start = "" }: { projectId: string; star
       <ErrorNote error={message.error} />
       {doubt === "unanswered" && <div className="note note--warn small">No answer arrived. Checking repeats the identical request, which is never written twice.</div>}
       {doubt === "uncertain" && (
-        <div className="note note--bad small">MAS cannot tell whether your request was written, so it will not send it again. Look in <Link to={`/threads/${projectId}`}>the threads</Link> first.</div>
+        <div className="note note--bad small">Your request may be in a thread already, so MAS does not send it again. Look in <Link to={`/threads/${projectId}`}>the threads</Link> first.</div>
       )}
       <div className="row">
         <Button variant="primary" disabled={!!block || message.isPending || doubt === "uncertain" || !text.trim()}>{doubt === "unanswered" ? "Check delivery" : `Send to ${a.config.name}`}</Button>
         {!block && !later && a.config.launch_mode === "managed" && <span className="muted small">Starts a {a.config.harness} turn, which uses your quota.</span>}
       </div>
-      {d && (
-        <div className="note note--ok small" role="status">
-          <div className="row">
-            {d.thread_ref && <Link to={`/threads/${d.thread_ref.project_id}/${d.thread_ref.log_id}/${d.thread_ref.thread_id}`}>{d.thread_ref.thread_id}</Link>}
-            <DeliveryState d={d} />
-            <span>{d.state === "queued" ? "It starts when the work before it is done." : reasonText(d.reason)}</span>
-          </div>
-        </div>
-      )}
+      {message.data && <Sent d={message.data} />}
     </form>
   );
 }

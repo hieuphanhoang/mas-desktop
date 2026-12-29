@@ -865,6 +865,70 @@ class ChangedProjectNote(BaseModel):
     active: bool
 
 
+class ScheduleText(RootModel[constr(min_length=1, max_length=65536)]):
+    root: constr(min_length=1, max_length=65536) = Field(
+        ..., description='Written into a new thread exactly as it is.'
+    )
+
+
+class ScheduleRepeats(StrEnum):
+    daily = 'daily'
+    weekly = 'weekly'
+
+
+class ScheduleWeekday(RootModel[conint(ge=1, le=7) | None]):
+    root: conint(ge=1, le=7) | None = Field(
+        ..., description='Monday is 1. null exactly when it repeats daily.'
+    )
+
+
+class ScheduleLocalTime(RootModel[constr(pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')]):
+    root: constr(pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
+
+
+class NewSchedule(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    text: ScheduleText
+    repeats: ScheduleRepeats
+    weekday: ScheduleWeekday | None
+    local_time: ScheduleLocalTime
+
+
+class ChangedSchedule(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    updated_at: Timestamp
+    text: ScheduleText
+    repeats: ScheduleRepeats
+    weekday: ScheduleWeekday | None
+    local_time: ScheduleLocalTime
+
+
+class State12(StrEnum):
+    enabled = 'enabled'
+    paused = 'paused'
+    changed = 'changed'
+
+
+class SchedulePart(StrEnum):
+    lead = 'lead'
+    team = 'team'
+    model = 'model'
+    connection = 'connection'
+    notes = 'notes'
+    time_zone = 'time_zone'
+
+
+class State13(StrEnum):
+    sent = 'sent'
+    skipped = 'skipped'
+    missed = 'missed'
+    not_sent = 'not_sent'
+
+
 class UsagePeriod(StrEnum):
     today = 'today'
     week = 'week'
@@ -910,9 +974,11 @@ class Kind7(StrEnum):
     queue_paused = 'queue_paused'
     log_unavailable = 'log_unavailable'
     lead_missing = 'lead_missing'
+    run_missed = 'run_missed'
+    schedule_changed = 'schedule_changed'
 
 
-class State12(StrEnum):
+class State14(StrEnum):
     running = 'running'
     stopping = 'stopping'
 
@@ -963,7 +1029,7 @@ class ReadOnlyReason(StrEnum):
     unsupported_platform = 'unsupported_platform'
 
 
-class State13(StrEnum):
+class State15(StrEnum):
     running = 'running'
     unknown = 'unknown'
     terminal = 'terminal'
@@ -1216,7 +1282,7 @@ class Ritual(BaseModel):
     local_time: constr(pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$') | None = None
     enabled: Literal[False] = Field(
         ...,
-        description='Ritual execution/scheduling is later. Saving a definition does not schedule it.',
+        description='Reserved and unused: saving a definition does not schedule it. Schedules are in the MAS database, see Schedule in openapi.yaml.',
     )
     missed_run_policy: MissedRunPolicy
 
@@ -1842,6 +1908,57 @@ class ProjectNoteList(BaseModel):
     max_characters: int = Field(..., description='Per note.')
 
 
+class ScheduledRun(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    planned_at: Timestamp | None = Field(
+        ..., description='null when the Owner started it.'
+    )
+    at: Timestamp = Field(
+        ..., description='When MAS sent it or found that it could not.'
+    )
+    state: State13 = Field(
+        ...,
+        description='sent: the request is in the queue or beyond, delivery says how far.\nskipped: the request before it, which delivery names, still waited.\nmissed: MAS was closed then, or the computer slept. not_sent: reason says why.\n',
+    )
+    reason: constr(max_length=2000) | None = Field(..., description='As in Delivery.')
+    missed_count: conint(ge=0) = Field(
+        ...,
+        description='For missed: how many planned times passed. planned_at is the last of them.',
+    )
+    delivery: Delivery | None
+
+
+class ScheduleSetup(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    agent_id: Id | None = Field(..., description='The lead.')
+    name: str | None
+    harness: str | None
+    model: str | None
+    effort: str | None
+    connection: ConnectionRef | None
+    notes: list[ProjectNote] = Field(
+        ..., description='The active ones. They go with the request.'
+    )
+    problem: constr(max_length=2000) | None = Field(
+        ..., description='Why nothing can be sent now, as reason in Delivery.'
+    )
+
+
+class NextRun(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    project_id: Id
+    project_name: str
+    schedule_id: Id
+    title: str
+    planned_at: Timestamp
+
+
 class UsageItem(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1896,35 +2013,6 @@ class UsageReport(BaseModel):
     )
 
 
-class AttentionItem(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    attention_id: Id
-    kind: Kind7 = Field(
-        ...,
-        description='missing_reply: the run ended, but its thread still waits for the agent.\nrun_failed: the work failed; run_id is null when it never started.\nrun_unknown: MAS cannot tell whether the agent still works.\nqueue_paused: requests wait behind a paused queue, or a run could not\nstart because of its connection. log_unavailable: threads and questions of\nthis project may be missing. lead_missing: the chosen lead is gone.\n',
-    )
-    project_id: Id
-    project_name: str
-    agent_id: Id | None
-    agent_name: str | None = Field(
-        ..., description="The agent's ID when it left the team."
-    )
-    thread_ref: ThreadRef | None
-    thread_title: str | None
-    log_id: Id | None
-    delivery_id: Id | None
-    run_id: Id | None = Field(..., description='The run to look at.')
-    reason: constr(max_length=2000) | None = Field(
-        ..., description='As in Delivery, or in words for a log or a lead.'
-    )
-    waiting_count: conint(ge=0) = Field(
-        ..., description='Requests that wait behind this problem.'
-    )
-    since: Timestamp | None
-
-
 class Run1(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1963,7 +2051,7 @@ class ServiceStatus(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    state: State12
+    state: State14
     started_by: StartedBy
     runs: list[Run1] = Field(
         ..., description='Work that is being dispatched or executed now.'
@@ -1974,6 +2062,10 @@ class ServiceStatus(BaseModel):
     )
     queued_count: conint(ge=0) = Field(
         ..., description='Waits for the next start if the engine stops.'
+    )
+    next_run: NextRun | None = Field(
+        ...,
+        description='The next planned time of all enabled schedules. It is missed if the engine does not run then.',
     )
     terminals: list[Terminal] = Field(
         ..., description='Terminals the Owner opened from MAS; they stay open.'
@@ -1998,7 +2090,7 @@ class FileWriter(BaseModel):
     project_id: Id
     agent_id: Id
     agent_name: str
-    state: State13
+    state: State15
 
 
 class FileList(BaseModel):
@@ -2309,6 +2401,85 @@ class AgentView(BaseModel):
     capabilities: AdapterCapability
     connection: AgentConnection | None = Field(
         ..., description='Null for manual entries.'
+    )
+
+
+class Schedule(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    schedule_id: Id
+    project_id: Id
+    title: constr(min_length=1, max_length=80) = Field(
+        ...,
+        description='The start of the text, for lists and for the threads of its requests.',
+    )
+    text: ScheduleText
+    repeats: ScheduleRepeats
+    weekday: ScheduleWeekday | None
+    local_time: ScheduleLocalTime
+    time_zone: str = Field(
+        ..., description='The one of the project, which local_time is in.'
+    )
+    state: State12 = Field(
+        ...,
+        description='changed: enabled, but the setup is no longer the one that the Owner\napproved, so nothing is sent.\n',
+    )
+    changed: list[SchedulePart] = Field(
+        ..., description='What is no longer as approved. Empty in every other state.'
+    )
+    next_run_at: Timestamp = Field(
+        ...,
+        description='The next planned time. Unless it is enabled, the one that it would have if it were enabled now.',
+    )
+    setup_id: Id = Field(
+        ...,
+        description='Stands for the request, its times and everything that a run of it depends on now.',
+    )
+    last_run: ScheduledRun | None
+    created_at: Timestamp
+    updated_at: Timestamp = Field(..., description='Of the request and its times.')
+
+
+class ScheduleList(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    items: list[Schedule]
+    time_zone: str = Field(..., description='Of the project.')
+    setup: ScheduleSetup
+    max_schedules: int
+
+
+class AttentionItem(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    attention_id: Id
+    kind: Kind7 = Field(
+        ...,
+        description='missing_reply: the run ended, but its thread still waits for the agent.\nrun_failed: the work failed; run_id is null when it never started.\nrun_unknown: MAS cannot tell whether the agent still works.\nqueue_paused: requests wait behind a paused queue, or a run could not\nstart because of its connection. log_unavailable: threads and questions of\nthis project may be missing. lead_missing: the chosen lead is gone.\nrun_missed: a planned time passed without a request; runSchedule sends it\nnow. schedule_changed: a schedule sends nothing until the Owner approves\nthe changed setup with enableSchedule.\n',
+    )
+    project_id: Id
+    project_name: str
+    agent_id: Id | None
+    agent_name: str | None = Field(
+        ..., description="The agent's ID when it left the team."
+    )
+    thread_ref: ThreadRef | None
+    thread_title: str | None
+    log_id: Id | None
+    delivery_id: Id | None
+    run_id: Id | None = Field(..., description='The run to look at.')
+    reason: constr(max_length=2000) | None = Field(
+        ..., description='As in Delivery, or in words for a log or a lead.'
+    )
+    waiting_count: conint(ge=0) = Field(
+        ..., description='Requests that wait behind this problem.'
+    )
+    since: Timestamp | None
+    schedule: Schedule | None = Field(
+        ..., description='The one that run_missed and schedule_changed are about.'
     )
 
 

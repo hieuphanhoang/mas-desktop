@@ -4,7 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { describe } from "node:test";
-import { it, startRun, team, until } from "./app.mjs";
+import { it, python, sleep, startRun, team, until } from "./app.mjs";
 
 const SLOW = JSON.stringify(["--fake-adapter", "--fake-delay", "1.5"]); // a run takes about 6 s
 
@@ -282,4 +282,75 @@ describe("version 0.2.0", { concurrency: 4 }, () => {
     again.command("close");
     assert.equal(await again.ended(), 0);
   });
+
+  it("a planned request waits once for the busy lead, also after a restart, and a time without MAS is only told", async ({ folder, app }) => {
+    const LONG = JSON.stringify(["--fake-adapter", "--fake-delay", "60"]);
+    let one = await app({ MAS_DESKTOP_ENGINE_ARGS: LONG }).start();
+    const solo = await team(one, path.join(folder, "project"));
+    const { body: { config } } = await one.api("GET", solo.url);
+    await visit(one, "Projects");
+    await one.page.getByRole("table").getByRole("link", { name: "project", exact: true }).click();
+
+    // The next full minute that is far enough away for the steps before it.
+    const at = new Date(Math.ceil((Date.now() + 30_000) / 60_000) * 60_000);
+    const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: config.project.timezone });
+    await one.page.getByRole("button", { name: "Schedule a request" }).click();
+    const form = one.page.getByRole("form", { name: "Save schedule" });
+    await form.getByRole("textbox", { name: /^Request to the lead/ }).fill("Review the last changes.");
+    await form.getByLabel("At", { exact: true }).fill(time);
+    await form.getByRole("button", { name: "Save schedule" }).click();
+    const list = one.page.getByRole("list", { name: "Scheduled requests" });
+    await list.getByText("paused", { exact: true }).waitFor();
+    assert.equal((await one.api("GET", "/service")).body.next_run, null); // nothing is sent before the owner enables it
+    await list.getByRole("button", { name: "Check and enable" }).click();
+    const check = list.getByRole("region", { name: "Check before you enable it" });
+    for (const text of ["Next run", config.agents[0].name + ", the lead of this project", "No project notes go with it."]) await check.getByText(text).first().waitFor();
+    await check.getByText(config.agents[0].model).waitFor();
+    await check.getByRole("button", { name: "Enable", exact: true }).click();
+    await list.getByText(/^Next run: /).waitFor();
+    assert.equal((await one.api("GET", "/service")).body.next_run.planned_at, at.toISOString().replace(".000Z", "Z"));
+
+    // Closing the window does not end the app any more, which is said once.
+    one.command("close");
+    await until("a word about the tray", () => one.stub("balloon").length === 1);
+    assert.equal(one.stub("hidden").length, 1);
+    assert.match(one.stub("balloon")[0].content, /^It sends your scheduled requests, the next one on .+ Open or quit the app with its tray icon\.$/);
+    const before = await startRun(one, solo, "The work before.");
+    const planned = async () => (await calls(one, solo.url)).filter((c) => c.delivery_id !== before);
+    const [request] = await until("the planned request", async () => { const all = await planned(); return all.length > 0 && all; }, 90_000);
+    assert.ok(Date.now() >= at.getTime());
+    assert.equal(request.state, "queued");
+
+    // The quit names the next run. What waits is still there after the restart, once.
+    const quit = async (question, button) => {
+      one.answer([question, button]);
+      await one.page.evaluate(() => window.masDesktop.quit());
+      assert.equal(await one.ended(), 0);
+      return one.dialogs().at(-1).detail;
+    };
+    assert.match(await quit("still working. Quit", "Stop them and quit"), /1 waiting task will stay.+\nThe scheduled request "Review the last changes\." in project is planned for/);
+    one = await app().start();
+    await until("the end of the planned request", async () => (await planned())[0].state === "failed", 40_000); // simulated agents never reply
+    assert.deepEqual((await planned()).map((c) => c.delivery_id), [request.delivery_id]);
+
+    // MAS is closed over the next planned time. Nobody can wait for tomorrow, so the time is moved to one that just passed.
+    await quit("It sends scheduled requests only while it runs", "Quit");
+    const passed = new Date(at.getTime() + 1_000).toISOString().replace(".000Z", "Z");
+    await python("-c", "import sqlite3, sys\ndb = sqlite3.connect(sys.argv[1])\ndb.execute(\"UPDATE documents SET data=json_set(data,'$.next_at',?) WHERE kind='schedule'\", sys.argv[2:])\ndb.commit()",
+      path.join(one.settings().stateDir, "registry.sqlite3"), passed);
+    one = await app().start();
+    await visit(one, "Inbox");
+    const entries = one.page.getByRole("list", { name: "Needs attention" }).getByRole("button", { name: /A scheduled request was missed/ });
+    await entries.first().click();
+    assert.equal(await entries.count(), 1);
+    await one.page.getByText(/"Review the last changes\." was planned for .+ Nothing was sent, so no quota was used\./).waitFor();
+    await sleep(2_500); // the engine looks every second
+    assert.equal((await planned()).length, 1);
+    // The owner decides.
+    await one.page.getByRole("button", { name: "Run it now" }).click();
+    await until("a second request", async () => (await planned()).length === 2);
+    await until("the entry to go away", async () => (await entries.count()) === 0);
+    await until("the end of the second request", async () => (await planned()).every((c) => c.state === "failed"), 40_000);
+    await quit("It sends scheduled requests only while it runs", "Quit");
+  }, 300_000);
 });

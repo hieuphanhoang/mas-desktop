@@ -1,6 +1,7 @@
 // What the Owner reads about work that stopped. The engine says what happened, the words are here.
 import { threadKey, type AttentionItem } from "../api/types";
 import { reasonText } from "./reasons";
+import { changedParts, when } from "./schedules";
 
 const requests = (n: number, more = "") => (n === 1 ? `1 ${more}request waits` : `${n} ${more}requests wait`);
 
@@ -13,6 +14,8 @@ export function attentionTitle(e: AttentionItem): string {
     case "queue_paused": return `The queue of ${e.agent_name} is paused`;
     case "log_unavailable": return `The log ${e.log_id} cannot be read`;
     case "lead_missing": return "This project needs a new lead";
+    case "run_missed": return e.reason ? "A scheduled request was not sent" : "A scheduled request was missed";
+    case "schedule_changed": return "A scheduled request waits for your approval";
   }
 }
 
@@ -28,11 +31,18 @@ export function attentionText(e: AttentionItem): string {
       : `${requests(e.waiting_count)} until you resume it.`;
     case "log_unavailable": return `${why ?? ""} Threads and questions of this project may be missing or old.`.trim();
     case "lead_missing": return why ?? "Choose who gets your requests.";
+    case "run_missed": {
+      const { title, time_zone: zone, last_run: run, next_run_at: next } = e.schedule!;
+      const passed = run && run.missed_count > 1 ? ` That is the last of ${run.missed_count} times that passed.` : "";
+      return `"${title}" was planned for ${when(e.since!, zone)}.${passed} ${why ?? "MAS was closed then, or the computer slept."} Nothing was sent, so no quota was used. Run it now, or leave it until the next time: ${when(next, zone)}.`;
+    }
+    case "schedule_changed": return `MAS does not send "${e.schedule!.title}" any more, because ${changedParts(e.schedule!.changed)} changed since you enabled it. Check it and enable it again, or pause it.`;
   }
 }
 
 /** The entry of the same problem now. A new try, a resumed queue or more waiting work gives it another ID. */
 export function sameProblem(items: AttentionItem[], was: AttentionItem): AttentionItem | undefined {
+  if (was.schedule) return items.find((e) => e.schedule?.schedule_id === was.schedule!.schedule_id);
   const lane = items.filter((e) => e.project_id === was.project_id && !!e.agent_id && e.agent_id === was.agent_id);
   return items.find((e) => e.attention_id === was.attention_id)
     ?? lane.find((e) => !!e.delivery_id && e.delivery_id === was.delivery_id)

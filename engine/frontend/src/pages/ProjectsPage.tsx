@@ -8,6 +8,7 @@ import { LeadPanel } from "../components/Lead";
 import { NotesPanel } from "../components/Notes";
 import { PreviewView } from "../components/PreviewView";
 import { ProjectEditor } from "../components/ProjectEditor";
+import { SchedulesPanel } from "../components/Schedules";
 import { LOCAL_ROOT_RE, ROOT_HELP, emptyConfig, normalizeRoot, projectIdProblem } from "../lib/projectConfig";
 
 export function ProjectsPage() {
@@ -164,6 +165,9 @@ function ProjectDetail({ id }: { id: string }) {
 
       <h2 className="h2" id="notes">Notes for agents</h2>
       <NotesPanel projectId={id} />
+
+      <h2 className="h2" id="schedules">Scheduled requests</h2>
+      <SchedulesPanel projectId={id} />
 
       <h2 className="h2">Configuration</h2>
       {!editing ? (

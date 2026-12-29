@@ -24,6 +24,16 @@ def encoded(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
+# The run did not start because of its login. Its queue waits, so the other work is not lost too.
+LOGIN_PROBLEMS = ("sign_in_needed", "login_unclear", "key_missing", "key_store_unavailable", "connection_problem",
+                  "mcp_server_problem")
+
+
+def reason(error):
+    """What the Owner reads about work that failed before its start."""
+    return f"{error.code}: {error.message}"[:2000] if error.code in LOGIN_PROBLEMS else error.code
+
+
 class Problem(Exception):
     def __init__(self, status, code, message, details=None, retryable=False):
         self.status = status

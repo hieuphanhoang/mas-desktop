@@ -1,9 +1,10 @@
 // Notes for the agents of a project: the list that the Owner keeps, the ones that go with a request, and the pin of a comment.
-import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useState } from "react";
+import { Link } from "react-router-dom";
 import { idempotencyKey } from "../api/client";
 import { useNoteActions, useNotes } from "../api/queries";
 import { threadKey, type NoteKind, type ProjectNote, type ThreadRef } from "../api/types";
+import { useAnchor } from "../lib/anchor";
 import { dropDraft, hasDraft, useDraft } from "../lib/draft";
 import { KINDS, OLD, age, daysSince, size, sourceLink, startOf } from "../lib/notes";
 import type { Comment } from "../lib/threadSummary";
@@ -127,9 +128,7 @@ export function NotesPanel({ projectId }: { projectId: string }) {
   const place = `note/${projectId}`;
   const [adding, setAdding] = useState(() => hasDraft(place));
   const [news, setNews] = useState<News>(null);
-  const { hash } = useLocation();
-  const ready = !!q.data;
-  useEffect(() => { if (ready && hash === "#notes") document.getElementById("notes")?.scrollIntoView?.(); }, [ready, hash]);
+  useAnchor("notes", !!q.data);
   if (!q.data) return q.error ? <ErrorNote error={q.error} /> : <Loading />;
   const { items, max_notes: most, max_characters: limit } = q.data;
   return (
@@ -167,10 +166,13 @@ export function NotesPanel({ projectId }: { projectId: string }) {
 }
 
 /** What an agent gets besides the words of a request. The Owner sees it before sending. */
-export function RunNotes({ projectId, byHand }: { projectId: string; /** MAS does not start this agent. */ byHand?: string }) {
+export function RunNotes({ projectId, byHand }: { projectId: string; byHand?: string }) {
   const q = useNotes(projectId);
   if (!q.data) return q.error ? <ErrorNote error={q.error} /> : null;
-  const notes = q.data.items.filter((n) => n.active);
+  return <NotesThatGo projectId={projectId} notes={q.data.items.filter((n) => n.active)} byHand={byHand} />;
+}
+
+export function NotesThatGo({ projectId, notes, byHand }: { projectId: string; notes: ProjectNote[]; /** MAS does not start this agent. */ byHand?: string }) {
   if (!notes.length) return <div className="muted small">No project notes go with it. <Link to={page(projectId)}>Notes of this project</Link></div>;
   return (
     <section className="run-notes" aria-label="Project notes that go with it">
