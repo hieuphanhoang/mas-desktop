@@ -23,6 +23,21 @@ def replies(markdown, name):
     return len(re.findall(r"^\*\*\[" + re.escape(name) + r",\s*\d{4},\s*\d{4}\]\*\*", markdown, re.M | re.I))
 
 
+def speakers(markdown):
+    """Who signed each comment of a thread, in order. A signature inside a code block is none."""
+    found, fence = [], None
+    for line in markdown.splitlines():
+        match = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if match:
+            marker = match.group(1)[0]
+            fence = None if fence == marker else marker if fence is None else fence
+        if fence is None:
+            match = re.fullmatch(r"\*\*\[([^,\]]+),\s*\d{4},\s*\d{4}\]\*\*\s*", line)
+            if match:
+                found.append(match.group(1).strip())
+    return found
+
+
 def freshness(state="current", observed=None, reason=None):
     return dict(state=state, observed_at=observed or stamp(), reason=reason)
 
@@ -48,20 +63,10 @@ def parse_thread(raw, reference, zone):
     if not frm or not to:
         errors.append("Missing or ambiguous From -> To.")
         frm, to = None, None
-    speakers = []
-    fence = None
-    for line in text.splitlines():
-        match = re.match(r"^\s*(`{3,}|~{3,})", line)
-        if match:
-            marker = match.group(1)[0]
-            fence = None if fence == marker else marker if fence is None else fence
-        if fence is None:
-            match = re.fullmatch(r"\*\*\[([^,\]]+),\s*\d{4},\s*\d{4}\]\*\*\s*", line)
-            if match:
-                speakers.append(match.group(1).strip())
+    signed = speakers(text)
     owes = to if status in LIVE else None
     if owes and frm and to:
-        for speaker in reversed(speakers):
+        for speaker in reversed(signed):
             if speaker.casefold() == frm.casefold():
                 owes = to
                 break
@@ -70,7 +75,7 @@ def parse_thread(raw, reference, zone):
                 break
     # An Owner answer stays answered even when the requesting member subsequently
     # acknowledges it. Only reopening the thread starts another Owner question.
-    if reference["thread_id"].startswith("ASK-") and status == "answered" and any(s.casefold() == "owner" for s in speakers):
+    if reference["thread_id"].startswith("ASK-") and status == "answered" and any(s.casefold() == "owner" for s in signed):
         owes = frm
     updated = None
     try:

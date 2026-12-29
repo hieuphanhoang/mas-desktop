@@ -1365,6 +1365,49 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ThreadDocument'}
         default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/logs/{log_id}/threads/{thread_id}/acceptance:
+    parameters:
+      - {$ref: '#/components/parameters/ProjectId'}
+      - {$ref: '#/components/parameters/LogId'}
+      - {$ref: '#/components/parameters/ThreadId'}
+    get:
+      operationId: getThreadAcceptance
+      security: [{LocalSession: []}]
+      summary: Whether the Owner accepted the result of this thread
+      responses:
+        '200':
+          description: The Owner's own decision, or none.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ThreadAcceptance'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: acceptThread
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Accept the result of this thread, or take that back
+      description: |
+        Kept in the MAS database. It writes nothing into the thread and starts no agent,
+        and no reply, verdict or status of an agent ever sets it. 409 revision_conflict
+        when the thread is not the one that the Owner read.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, accepted]
+              properties:
+                revision: {$ref: '#/components/schemas/Revision'}
+                accepted: {type: boolean}
+      responses:
+        '200':
+          description: The decision after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ThreadAcceptance'}
+        default: {$ref: '#/components/responses/Error'}
   /projects/{project_id}/logs/{log_id}/threads/{thread_id}/reply:
     parameters:
       - {$ref: '#/components/parameters/ProjectId'}
@@ -2574,6 +2617,13 @@ components:
         name: {type: [string, 'null'], maxLength: 80}
         chosen: {type: boolean, description: False while the first member with a log is used.}
         problem: {type: [string, 'null'], maxLength: 2000, description: Why the chosen lead cannot be used any more.}
+    ThreadAcceptance:
+      type: object
+      additionalProperties: false
+      required: [accepted_at, current]
+      properties:
+        accepted_at: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}]}
+        current: {type: boolean, description: False when nothing was accepted or somebody wrote in the thread since.}
     AttentionItem:
       type: object
       additionalProperties: false

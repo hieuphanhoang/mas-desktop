@@ -12,9 +12,11 @@ const visit = (one, name) => one.page.getByRole("navigation", { name: "Main" }).
 
 /** What an agent does when it answers in a thread. Simulated agents never do it by themselves. */
 function sign(root, thread, name, text = "Done.") {
+  fs.appendFileSync(threadFile(root, thread), `\n**[${name}, 2912, 1200]**\n\n${text}\n`);
+}
+function threadFile(root, thread) {
   const folder = path.join(root, ".handoff/threads");
-  const file = path.join(folder, fs.readdirSync(folder).find((f) => f.startsWith(thread + "-")));
-  fs.appendFileSync(file, `\n**[${name}, 2912, 1200]**\n\n${text}\n`);
+  return path.join(folder, fs.readdirSync(folder).find((f) => f.startsWith(thread + "-")));
 }
 
 const calls = async (one, url) => (await one.api("GET", `${url}/calls?limit=100`)).body.items;
@@ -54,6 +56,35 @@ describe("version 0.2.0", { concurrency: 4 }, () => {
     assert.equal(await list.getByRole("listitem").count(), 1);
     await one.page.getByRole("link", { name: "Open the run" }).click();
     await one.page.getByRole("complementary", { name: "Builder panel" }).getByText("no member reply was fabricated").waitFor();
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+  });
+
+  it("after a bare \"done\" a thread shows the reply, and leaves tests, review and the owner's decision open", async ({ folder, app }) => {
+    const one = await app().start();
+    const root = path.join(folder, "project");
+    const duo = await team(one, root, undefined, "duo");
+    await startRun(one, { ...duo, agent: "builder" }, "Please add a blink pattern.");
+    const id = (await calls(one, duo.url))[0].thread_ref.thread_id;
+    sign(root, id, "Builder", "done");
+    await settled(one, duo.url);
+    await visit(one, "Threads");
+    await one.page.getByLabel("Project").selectOption({ value: duo.project });
+    await one.page.getByRole("link", { name: new RegExp(id) }).click();
+    const summary = one.page.getByRole("region", { name: "Summary" });
+    for (const text of ["Please add a blink pattern.", "done", "No test evidence", "Not reviewed", "Not accepted by you"])
+      await summary.getByText(text, { exact: true }).waitFor();
+    // Accepting is the owner's own note: the thread stays as it is, and nobody starts to work.
+    const before = fs.readFileSync(threadFile(root, id), "utf8");
+    await summary.getByRole("button", { name: "Accept the result" }).click();
+    await summary.getByText(/^You accepted this result on/).waitFor();
+    assert.equal(fs.readFileSync(threadFile(root, id), "utf8"), before);
+    assert.equal((await calls(one, duo.url)).length, 1);
+    // The page follows the thread: another comment makes the decision old.
+    sign(root, id, "Builder", "Changed `src/led.c` once more. All tests pass.");
+    await summary.getByText(/^You accepted an earlier state on/).waitFor({ timeout: 20_000 });
+    await summary.getByText("No test evidence", { exact: true }).waitFor();
+    await summary.getByText("Reported by Builder:").waitFor();
     one.command("close");
     assert.equal(await one.ended(), 0);
   });

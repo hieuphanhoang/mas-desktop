@@ -46,6 +46,7 @@ import type {
   SavedDocument,
   SuggestRosterRequest,
   TextEncoding,
+  ThreadAcceptance,
   ThreadDocument,
   ThreadRef,
   UpdateConnectionRequest,
@@ -73,6 +74,7 @@ export const keys = {
   inbox: ["inbox"] as const,
   attention: ["attention"] as const,
   lead: (id: string) => ["lead", id] as const,
+  acceptance: (r: ThreadRef) => ["acceptance", r.project_id, r.log_id, r.thread_id] as const,
   output: (id: string, run: string, offset: string) => ["output", id, run, offset] as const,
   /** Prefix of every Git and file read of one folder: invalidate it to refresh a review. */
   vcs: (id: string, folder: string) => ["vcs", id, folder] as const,
@@ -136,12 +138,27 @@ export const useLogIndex = (id: string | undefined, log: string | undefined, sec
     queryFn: async () => (await get<LogIndex>(`${p(id!)}/logs/${enc(log!)}/index?section=${section}&limit=100`)).data,
   });
 
-export const useThread = (r: ThreadRef | undefined) =>
+const threadPath = (r: ThreadRef) => `${p(r.project_id)}/logs/${enc(r.log_id)}/threads/${enc(r.thread_id)}`;
+/** With `live` the page follows what agents write; they do that without telling MAS. */
+export const useThread = (r: ThreadRef | undefined, live = false) =>
   useQuery({
     queryKey: r ? keys.thread(r) : ["thread", "none"],
     enabled: !!r,
-    queryFn: async () => (await get<ThreadDocument>(`${p(r!.project_id)}/logs/${enc(r!.log_id)}/threads/${enc(r!.thread_id)}`)).data,
+    queryFn: async () => (await get<ThreadDocument>(threadPath(r!))).data,
+    refetchInterval: live ? 10_000 : false,
   });
+
+/** The Owner's own decision about a thread. A new comment makes it old, so it is read again with each revision. */
+export const useAcceptance = (r: ThreadRef, revision: string) =>
+  useQuery({ queryKey: [...keys.acceptance(r), revision], queryFn: async () => (await get<ThreadAcceptance>(`${threadPath(r)}/acceptance`)).data });
+export function useAccept(r: ThreadRef) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ key, ...body }: { revision: string; accepted: boolean; key: string }) =>
+      (await put<ThreadAcceptance>(`${threadPath(r)}/acceptance`, body, { idempotencyKey: key })).data,
+    onSettled: () => { void qc.invalidateQueries({ queryKey: keys.thread(r) }); void qc.invalidateQueries({ queryKey: keys.acceptance(r) }); },
+  });
+}
 
 export const useInbox = () =>
   useQuery({ queryKey: keys.inbox, queryFn: async () => (await get<Inbox>("/inbox?limit=100")).data, refetchInterval: 30_000 });

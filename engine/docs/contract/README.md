@@ -23,6 +23,9 @@ and a lead that is gone. The entries are worked out from the present state, one 
 /attention/{attention_id}/dismiss` hides one for as long as its problem lasts. Queued work of an agent that left
 the team now ends as `failed` with `not_found`, also when its queue was paused, because nobody could resume it.
 
+*Acceptance.* `GET` and `PUT .../threads/{thread_id}/acceptance`: the Owner's own decision about a result, apart
+from everything that agents write. It covers the comments that were there; a later comment makes it outdated.
+
 Revision 0.10.1: `GET /session` also returns `database_id`. Project, folder and chat ids are only unique within one
 database, so a page must not use what it remembers from another one.
 
