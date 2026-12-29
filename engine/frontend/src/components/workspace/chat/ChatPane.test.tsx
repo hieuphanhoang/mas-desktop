@@ -166,6 +166,42 @@ describe("a new chat", () => {
     expect(sent(`POST ${CHATS}`)[0].body).toMatchObject({ model: "opus-next" });
   });
 
+  test("a recommendation goes by the question, which stays for the chat", async () => {
+    const state = (connection_id: string, state: string) => ({ connection_id, state, version: null, account: null, detail: "", checked_at: "2026-12-29T00:00:00Z" });
+    const { sent } = show({ routes: { "GET /api/v1/connections/claude/status": () => state("claude", "ready") } });
+    await screen.findByRole("radio", { name: /^Claude/ });
+    click("Recommend", within(pane()));
+    const box = within(await screen.findByRole("group", { name: "Recommendation" }));
+    expect(box.getByLabelText("Kind of work")).toHaveValue("question");
+    type(box.getByLabelText(/^What do you want to ask/), "Fix the baud rate");
+    expect(box.getByText(/A chat reads files but does not change them/)).toBeInTheDocument();
+    expect(box.queryByRole("button", { name: "Use it" })).toBeNull();
+    type(box.getByLabelText(/^What do you want to ask/), "Review main.c");
+    expect(await box.findByText(/Claude Code lists this model first/)).toBeInTheDocument();
+    click("Use it", box);
+    expect(screen.getByLabelText("Effort")).toHaveValue("high");
+    expect(sent(`POST ${CHATS}`)).toHaveLength(0);
+    click("Start the chat");
+    await waitFor(() => expect(sent(`POST ${CHATS}`)[0].body).toEqual({ connection_id: "claude", model: "opus", effort: "high", read_files: true }));
+    expect(await question()).toHaveValue("Review main.c");
+    expect(sent(`POST ${CHATS}/c1/messages`)).toHaveLength(0);
+  });
+
+  test("a recommendation never takes an API key in place of a sign-in that is not ready", async () => {
+    const state = (connection_id: string, state: string) => ({ connection_id, state, version: null, account: null, detail: "", checked_at: "2026-12-29T00:00:00Z" });
+    show({ routes: { "GET /api/v1/connections/claude/status": () => state("claude", "sign_in_needed"), "GET /api/v1/connections/work/status": () => state("work", "ready") } });
+    await screen.findByRole("radio", { name: /^Claude/ });
+    click("Recommend", within(pane()));
+    const box = within(await screen.findByRole("group", { name: "Recommendation" }));
+    expect(await box.findByText("No connection fits.")).toBeInTheDocument();
+    expect(box.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Claude is not signed in.", "OpenAI work (API key) is ready. The provider bills each use, so it is not chosen for you."]);
+    fireEvent.click(screen.getByRole("radio", { name: /^OpenAI work/ })); // the owner chooses it
+    expect(await box.findByText(/OpenAI work \(API key\) does not say which of its models fits what, so your model stays/)).toBeInTheDocument();
+    expect(box.getByText("OpenAI work: API key, billed by the provider")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /may read files/ }));
+    expect(box.getByText(/It sees only what you send/)).toBeInTheDocument();
+  });
+
   test("an API key is never chosen by itself", async () => {
     const service = new ChatService();
     service.connections = service.connections.filter((c) => c.kind === "api_key");

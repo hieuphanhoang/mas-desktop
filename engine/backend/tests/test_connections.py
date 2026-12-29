@@ -551,23 +551,24 @@ def test_models_of_the_providers(client, stub, monkeypatch, provider, answer, he
 
 CLAUDE_MODELS = [
     dict(value="default", resolvedModel="claude-opus-5-6", displayName="Default (recommended)", supportedEffortLevels=["low", "max"]),
-    dict(value="opus", resolvedModel="claude-opus-5-6", displayName="Opus 5.6", supportedEffortLevels=["low", "max"]),
-    dict(value="claude-haiku-4-5", resolvedModel="claude-haiku-4-5", displayName="Haiku 4.5")]
+    dict(value="claude-haiku-4-5", resolvedModel="claude-haiku-4-5", displayName="Haiku 4.5"),
+    dict(value="opus", resolvedModel="claude-opus-5-6", displayName="Opus 5.6", supportedEffortLevels=["low", "max"], description="For complex work")]
 
 
 def test_models_the_clis_list():
     assert options(claude_models(CLAUDE_MODELS)) == [
-        dict(model="claude-opus-5-6", label="Opus 5.6", efforts=["low", "max"]), dict(model="claude-haiku-4-5", label="Haiku 4.5", efforts=[])]
+        dict(model="claude-opus-5-6", label="Opus 5.6", efforts=["low", "max"], description="For complex work"),
+        dict(model="claude-haiku-4-5", label="Haiku 4.5", efforts=[], description=None)]
     assert claude_models(CLAUDE_MODELS[:1])[0]["model"] == "claude-opus-5-6"
     assert codex_models(json.dumps(dict(models=[
-        dict(slug="gpt-b", display_name="GPT B", visibility="list", priority=5, supported_reasoning_levels=[dict(effort="low"), dict(effort="high")]),
+        dict(slug="gpt-b", display_name="GPT B", description="Fast.", visibility="list", priority=5, supported_reasoning_levels=[dict(effort="low"), dict(effort="high")]),
         dict(slug="hidden", display_name="Hidden", visibility="hide", priority=0),
         dict(slug="gpt-a", display_name="GPT A", visibility="list", priority=1)]))) == [
-        dict(model="gpt-a", label="GPT A", efforts=[]), dict(model="gpt-b", label="GPT B", efforts=["low", "high"])]
+        dict(model="gpt-a", label="GPT A", efforts=[], description=None), dict(model="gpt-b", label="GPT B", efforts=["low", "high"], description="Fast.")]
     assert opencode_models("opencode/big-pickle\r\nA notice of the CLI\r\ngoogle/gemini-4-neon\r\n") == [
-        dict(model=name, label=name, efforts=[]) for name in ("opencode/big-pickle", "google/gemini-4-neon")]
+        dict(model=name, label=name, efforts=[], description=None) for name in ("opencode/big-pickle", "google/gemini-4-neon")]
     assert agy_models("Fetching available models...\r\ngemini-4-neon-low\tGemini 4 Neon (Low)\r\n") == [
-        dict(model="gemini-4-neon-low", label="Gemini 4 Neon (Low)", efforts=[])]
+        dict(model="gemini-4-neon-low", label="Gemini 4 Neon (Low)", efforts=[], description=None)]
     assert options([dict(model=name) for name in ("a", "a", "-x", "a b", "", "b" * 201, None)]) == [dict(model="a")]
 
 

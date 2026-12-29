@@ -2340,11 +2340,12 @@ components:
     ModelOption:
       type: object
       additionalProperties: false
-      required: [model, label, efforts]
+      required: [model, label, efforts, description]
       properties:
         model: {type: string, minLength: 1, maxLength: 200}
         label: {type: string, maxLength: 200}
         efforts: {type: array, items: {type: string, maxLength: 40}, description: Empty when the effort cannot be chosen or is not known.}
+        description: {type: [string, 'null'], maxLength: 300, description: 'What Claude Code or Codex says the model is good for. Both list the model that they recommend first.'}
     AgentConnection:
       type: object
       additionalProperties: false

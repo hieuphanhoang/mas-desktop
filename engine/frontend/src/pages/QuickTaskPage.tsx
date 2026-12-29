@@ -5,11 +5,12 @@ import {
   setAgentConnection, useAgentAction, useApplyProject, useCapabilities, useChooseLead, useConnections, useCreateProject, useInspectFolder, usePreviewProject, useSuggestRoster,
 } from "../api/queries";
 import type {
-  AgentConfig, Capabilities, Connection, ExistingRoster, FolderInspection, Preview, ProjectConfig, ProjectList, ProjectRecord, ProjectSummary, RosterSuggestion, SuggestRosterRequest, TemplateDraft,
+  AgentConfig, Capabilities, Connection, ExistingRoster, FolderInspection, FolderPreset, Preview, ProjectConfig, ProjectList, ProjectRecord, ProjectSummary, RosterSuggestion, SuggestRosterRequest, TemplateDraft,
 } from "../api/types";
 import { CodexNetworkGuard } from "../components/CodexNetworkGuard";
 import { RunNotes } from "../components/Notes";
 import { PreviewView } from "../components/PreviewView";
+import { Recommend } from "../components/Recommend";
 import { Ready, SavedTeams, TemplateFit } from "../components/SavedTeams";
 import { ErrorNote, Pill, Sep } from "../components/ui";
 import { billing, connectionName, misfit, usesConnection } from "../lib/connections";
@@ -17,6 +18,7 @@ import { LOCAL_ROOT_RE, ROOT_HELP, hasGlob, hints as computeHints, normalize, no
 import {
   canLead, connectionOf, connectionsToSave, draftFromPreset, isPlain, joinProject, leadAgent, loadLaunch, needsNewPreview, newLaunch, outcome, sameFolder, saveLaunch, type Launch,
 } from "../lib/quickTask";
+import { reviews, teamAdvice, workOf, type Work } from "../lib/recommend";
 import { place } from "../lib/templates";
 import { byHand } from "../lib/wake";
 import { DeliveryState } from "./AgentsPage";
@@ -162,7 +164,7 @@ export function QuickTaskPage() {
       )}
       {draft && (
         <Configure key={pick} draft={draft} setDraft={setDraft} entries={inspection?.top_level_entries ?? []} saved={saved} fixed={opened?.config.project.id}
-          connections={connections.data} pays={pays} onPays={(id, connection) => setPaying({ ...paying, [id]: connection })}
+          connections={connections.data} pays={pays} onPays={(id, connection) => setPaying({ ...paying, [id]: connection })} presets={presets}
           warnings={saved?.warnings ?? inspection?.presets.find((p) => p.id === presetId)?.warnings ?? []} task={task} setTask={setTask} leadId={leadId} setLeadId={setLeadId} onStart={start} />
       )}
     </section>
@@ -338,7 +340,7 @@ function SuggestionView({ s }: { s: RosterSuggestion }) {
 
 type Pays = ReturnType<typeof connectionOf>;
 
-function Configure({ draft, setDraft, entries, saved, fixed, connections, pays, onPays, warnings, task, setTask, leadId, setLeadId, onStart }: {
+function Configure({ draft, setDraft, entries, saved, fixed, connections, pays, onPays, presets, warnings, task, setTask, leadId, setLeadId, onStart }: {
   draft: ProjectConfig;
   setDraft: (c: ProjectConfig) => void;
   entries: string[];
@@ -348,6 +350,7 @@ function Configure({ draft, setDraft, entries, saved, fixed, connections, pays, 
   connections: Connection[] | undefined;
   pays: (a: AgentConfig) => Pays;
   onPays: (agent: string, connection: string) => void;
+  presets: FolderPreset[];
   warnings: string[];
   task: string;
   setTask: (t: string) => void;
@@ -379,6 +382,7 @@ function Configure({ draft, setDraft, entries, saved, fixed, connections, pays, 
   const networked = draft.agents.filter((a) => a.harness === "codex" && a.permission_profile === "member");
   const lead = leadAgent(draft, leadId);
   const members = draft.agents.filter(canLead);
+  const advice = teamAdvice(draft.agents, task, presets, !!saved);
   return (
     <>
       {saved && (
@@ -394,7 +398,8 @@ function Configure({ draft, setDraft, entries, saved, fixed, connections, pays, 
       </div>
       <div className="cards">
         {draft.agents.map((a) => (
-          <AgentCard key={a.id} a={a} free={free} main={main} caps={caps.data} connections={connections} pays={pays(a)} onPays={(id) => onPays(a.id, id)} onChange={setAgent} />
+          <AgentCard key={a.id} a={a} free={free} main={main} caps={caps.data} connections={connections} pays={pays(a)} onPays={(id) => onPays(a.id, id)}
+            guess={reviews(a, draft.agents) ? "review" : workOf(task)} onChange={setAgent} />
         ))}
       </div>
       <p className="muted small">Protected from every agent: {draft.guard_policy.protected_paths.map((r) => r.path).join(", ")}.</p>
@@ -408,6 +413,7 @@ function Configure({ draft, setDraft, entries, saved, fixed, connections, pays, 
       <label className="field"><span>Message to {lead?.name ?? "the lead agent"}</span>
         <textarea name="first-task" rows={5} maxLength={65536} value={task} onChange={(e) => setTask(e.target.value)} placeholder="Leave empty to set up the team only. You confirm before it is sent." />
       </label>
+      {advice && <p className="note small" role="status">{advice}</p>}
 
       <h2 className="h2">4. Launch</h2>
       {hints.length > 0 && (
@@ -427,7 +433,7 @@ function Configure({ draft, setDraft, entries, saved, fixed, connections, pays, 
 
 const RUNNABLE: AgentConfig["harness"][] = ["claude", "codex", "agy", "opencode", "relay"];
 
-function AgentCard({ a, free, main, caps, connections, pays, onPays, onChange }: {
+function AgentCard({ a, free, main, caps, connections, pays, onPays, guess, onChange }: {
   a: AgentConfig;
   free: string[];
   /** The id of the project folder, where the free entries are. */
@@ -436,6 +442,8 @@ function AgentCard({ a, free, main, caps, connections, pays, onPays, onChange }:
   connections: Connection[] | undefined;
   pays: Pays;
   onPays: (connection: string) => void;
+  /** What its part of the first task looks like. */
+  guess: Work | null;
   onChange: (a: AgentConfig) => void;
 }) {
   const refsOf = (text: string) => {
@@ -466,6 +474,10 @@ function AgentCard({ a, free, main, caps, connections, pays, onPays, onChange }:
         <label className="field"><span>Model</span><input name={`${a.id}-model`} value={a.model} onChange={(e) => onChange({ ...a, model: e.target.value })} placeholder={a.harness === "opencode" ? "provider/model" : ""} /></label>
         {a.harness !== "relay" && <label className="field"><span>Effort</span><input name={`${a.id}-effort`} value={a.effort ?? ""} onChange={(e) => onChange({ ...a, effort: e.target.value || undefined })} placeholder="default" /></label>}
       </div>
+      {usesConnection(a) && connections && (
+        <Recommend guess={guess} connections={connections} agent={a} now={{ connection: pays.id, model: a.model, effort: a.effort ?? null }}
+          onUse={({ connection, model, effort }) => { if (connection !== pays.id) onPays(connection); onChange({ ...a, model, effort: effort ?? undefined }); }} />
+      )}
       <details open={!a.role.trim() || undefined}>
         <summary className="small">Role: {a.role.trim().length > 140 ? `${a.role.trim().slice(0, 140)}...` : a.role.trim() || "missing"}</summary>
         <label className="field"><span>What {a.name || "this agent"} does</span><textarea name={`${a.id}-role`} rows={3} maxLength={2000} value={a.role} onChange={(e) => onChange({ ...a, role: e.target.value })} /></label>

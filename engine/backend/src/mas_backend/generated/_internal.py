@@ -449,6 +449,10 @@ class ModelOption(BaseModel):
     efforts: list[constr(max_length=40)] = Field(
         ..., description='Empty when the effort cannot be chosen or is not known.'
     )
+    description: constr(max_length=300) | None = Field(
+        ...,
+        description='What Claude Code or Codex says the model is good for. Both list the model that they recommend first.',
+    )
 
 
 class ChatModel(
