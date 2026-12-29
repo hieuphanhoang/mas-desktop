@@ -67,6 +67,8 @@ else:
 session = option("--session-id") or option("--resume") or option("--session")
 if harness == "codex" and "resume" in sys.argv:
     session = sys.argv[sys.argv.index("resume") + 1]
+    if "--no-subagents" in sys.argv:
+        raise SystemExit("Error: --subagents and --no-subagents require a fresh local exec prompt")
 session = session or ("ses_fakeFirst123" if harness == "opencode" else "11111111-1111-4111-8111-111111111111")
 record = dict(
     argv=sys.argv[1:],

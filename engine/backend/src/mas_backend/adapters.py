@@ -405,7 +405,7 @@ class Adapter:
         reads = request.smoke or request.permission_profile == "read_only"
         args = ([] if interactive else ["exec", "--json", "--skip-git-repo-check"]) + [
             "--model", request.model, "--sandbox", "read-only" if reads else "workspace-write", "-c", 'approval_policy="never"']
-        args += codex_terminal_options(request.hidden_servers, request.effort) if interactive else codex_options(request.effort)
+        args += codex_terminal_options(request.hidden_servers, request.effort) if interactive else codex_options(request.effort, bool(request.session_id))
         args += codex_server_options(request.servers, request.hidden_servers)
         if request.login and request.login.kind == "api_key":  # not for the commands that the agent runs
             args += ["-c", "shell_environment_policy.filters.CODEX_API_KEY='exclude'"]

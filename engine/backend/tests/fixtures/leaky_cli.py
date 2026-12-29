@@ -81,7 +81,7 @@ elif way == "notes":
     notes = ""
 elif way == "deaf":
     prompt = ""
-elif way == "crash":
+elif way == "crash" or way == "forgetful" and {"resume", "--resume"} & set(args):
     raise SystemExit(7)
 elif way == "silent":
     time.sleep(60)
@@ -92,7 +92,7 @@ elif way == "stumble" and not (project.parent / "stumbled").exists():
 said = ask(address, {"x-api-key": key}, prompt + notes)
 if way == "mute":
     said = ""
-session = option("--session-id") if harness == "claude" else "ses_fake1" if harness == "opencode" else "11111111-1111-4111-8111-111111111111"
+session = option("--resume" if "--resume" in args else "--session-id") if harness == "claude" else "ses_fake1" if harness == "opencode" else "11111111-1111-4111-8111-111111111111"
 if harness == "claude":
     emit(type="result", session_id=session, subtype="success", result=said)
 elif harness == "codex":

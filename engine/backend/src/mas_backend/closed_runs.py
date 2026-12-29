@@ -34,8 +34,9 @@ def codex_sandbox():
     return ["-c", f"windows.sandbox={json.dumps(value)}"] if value in ("elevated", "unelevated") else []
 
 
-def codex_options(effort=None):
-    return ["--ignore-user-config", "--disable", "apps", "--disable", "plugins", "--no-subagents", *codex_sandbox(),
+def codex_options(effort=None, continued=False):
+    """A session keeps the choice of --no-subagents from its start. Codex 0.180 ends with an error when it is repeated."""
+    return ["--ignore-user-config", "--disable", "apps", "--disable", "plugins", *([] if continued else ["--no-subagents"]), *codex_sandbox(),
             *(["--effort", effort] if effort else [])]
 
 
