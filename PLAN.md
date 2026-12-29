@@ -4,7 +4,7 @@ A Windows desktop app built on MAS, whose engine and pages are part of this repo
 
 | | |
 |---|---|
-| Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and merged into `main` of `mas/` on 2026-12-27. Phases 2 and 3 are done, 2026-12-27: chat and connections ([test](tests/live-chat.mjs)) and MCP servers ([test](tests/live-servers.mjs)) are proven with your subscriptions in the running app. Phase 4 is done, 2026-12-28: install, use, upgrade and uninstall pass on a clean Windows, in Windows Sandbox ([test](tests/sandbox.mjs)). Version 0.2.0 with [seven features for daily work](#version-020---seven-features-for-daily-work) is done, 2026-12-29: each one passes its check in the running app ([test](tests/features.test.mjs)). |
+| Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and merged into `main` of `mas/` on 2026-12-27. Phases 2 and 3 are done, 2026-12-27: chat and connections ([test](tests/live-chat.mjs)) and MCP servers ([test](tests/live-servers.mjs)) are proven with your subscriptions in the running app. Phase 4 is done, 2026-12-28: install, use, upgrade and uninstall pass on a clean Windows, in Windows Sandbox ([test](tests/sandbox.mjs)). Version 0.2.0 with [seven features for daily work](#version-020---seven-features-for-daily-work) is done, 2026-12-29: each one passes its check in the running app ([test](tests/features.test.mjs)), and an installed 0.1.2 was upgraded with its data in Windows Sandbox. |
 | Agreed by | Claude Opus 5.6, Codex GPT-6.3 Astra, agy Gemini 4 Carbon (see [section 9](#9-how-the-three-reviewers-agreed)) |
 | Who builds it | Claude only for now. Codex and agy join as builders later, when the Owner says so |
 | Next step | The Owner reviews version 0.2.0 and decides whether it is published. A chat with a real Google API key works ([test](tests/live-chat.mjs)); keys of Anthropic and OpenAI are untested, because they cost money. Phase 5 only when the Owner decides it |
@@ -160,7 +160,7 @@ You set up a team once, give it recurring work, and read the results in the Inbo
 | Recommendation | **Recommend** beside the choice of a model, by rules on this computer | A review without a fitting connection is explained, and nothing is started or sent |
 | Scheduled requests | MAS sends a request to the lead every day or every week, while it runs | A planned time gives one request, also after a restart. A time without MAS is only told |
 
-*Done when:* every check passes as a test in the running app, with simulated agents, and an installed 0.1.2 can be upgraded with its data.
+*Done when:* every check passes as a test in the running app, with simulated agents, and an installed 0.1.2 can be upgraded with its data. (Passed on 2026-12-29, the upgrade in Windows Sandbox, Windows 11 build 26100.)
 
 ### Phase 5 - Public release (only when you decide)
 
