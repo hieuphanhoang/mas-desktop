@@ -487,8 +487,10 @@ paths:
         noted. Kept are roles, levels, who may call whom, the lead, models,
         efforts, folders inside the project and the preferred connection by its
         name and ID. Everything else stays behind: folders outside the project,
-        permissions, limits, sessions, conversations and MCP servers. 409
-        name_taken unless replace is true, 409 too_many_templates at 100.
+        permissions, limits, sessions, conversations and MCP servers. For an
+        agent whose ID was changed in the editor, renamed says which ID the saved
+        project knows it by. 409 name_taken unless replace is true, 409
+        too_many_templates at 100.
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       requestBody:
         required: true
@@ -1170,6 +1172,7 @@ paths:
         connection's agent_harnesses do not hold the agent's type. A conversation
         begun with one login is not continued with another: an agent that has a
         session needs start_new_session: true, otherwise 409 new_session_needed.
+        With start_new_session it starts a new one also when the connection stays.
         409 agent_busy while it works, waits in an Owner terminal or is unknown.
       parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
       requestBody:
@@ -2744,6 +2747,11 @@ components:
         name: {type: string, minLength: 1, maxLength: 80}
         config: {$ref: '#/components/schemas/ProjectConfig'}
         replace: {type: boolean, default: false, description: Take the place of the template with this name.}
+        renamed:
+          type: object
+          description: New agent ID to the one in the saved project.
+          maxProperties: 256
+          additionalProperties: {$ref: '#/components/schemas/Id'}
     TemplateDraft:
       type: object
       additionalProperties: false

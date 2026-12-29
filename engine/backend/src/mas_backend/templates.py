@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from .common import Problem, stamp, token
 from .config import local_directory, overlap, resolve
+from .connections import DELETED
 from .generated import LocalRoot, SaveTemplateRequest, TeamTemplate, TemplateDraft
 from .inspect import CODEX_NOTE, default_profile, draft, project_defaults, ref
 from .leads import lead
@@ -23,8 +24,10 @@ def inside(root, folder):
     return path.relative_to(root).as_posix() if path.is_relative_to(root) else None
 
 
-def without_project(store, connections, config):
+def without_project(store, connections, config, renamed):
+    """`renamed`: the editor may show an agent under a new ID that the saved project does not know yet."""
     project = config["project"]
+    known = {agent["id"]: renamed.get(agent["id"], agent["id"]) for agent in config["agents"]}
     main = next(folder["id"] for folder in config["folders"] if inside(project["root"], folder) == ".")
     # The project folder of a new project is called root. Should another folder have that name, they change places.
     ids = {folder["id"]: folder["id"] for folder in config["folders"]} | dict(root=main) | {main: "root"}
@@ -39,15 +42,17 @@ def without_project(store, connections, config):
                      reads=[place(r) for r in agent["reads"]])
         if "prompt_file" in agent:
             value["prompt_file"] = place(agent["prompt_file"])
-        chosen = connections.agent(project["id"], agent)
-        value["connection"] = {k: chosen[k] for k in ("connection_id", "name", "kind")} if chosen and not chosen["problem"] else None
+        # Also one with a problem: whoever uses the team has to choose, as in the old project.
+        chosen = connections.agent(project["id"], dict(agent, id=known[agent["id"]]))
+        value["connection"] = chosen and {k: chosen[k] for k in ("connection_id", "name", "kind")}
         # Only this is remembered: a role that sends the agent into the old project must be seen before it is used.
         role = agent["role"].replace("\\", "/").casefold()
         value["names_folder"] = any(folder["path"].casefold() in role for folder in config["folders"])
         agents.append(value)
+    first = lead(store, dict(config=dict(config, agents=[dict(a, id=known[a["id"]]) for a in config["agents"]])))["agent_id"]
     return dict(folders=[dict(id=ids[folder["id"]], path=inside(project["root"], folder)) for folder in config["folders"]],
                 logs=[dict(id=log["id"], folder_id=ids[log["folder_id"]]) for log in config["logs"]],
-                levels=config["levels"], agents=agents, lead_agent_id=lead(store, dict(config=config))["agent_id"],
+                levels=config["levels"], agents=agents, lead_agent_id=next((new for new, old in known.items() if old == first), None),
                 mode=config["call_policy"]["mode"], allowed_edges=config["call_policy"]["allowed_edges"],
                 protected_paths=[place(r) for r in config["guard_policy"]["protected_paths"]])
 
@@ -63,7 +68,7 @@ def listed(store):
     return sorted(store.documents("team_template"), key=lambda t: t["name"].casefold())
 
 
-def save(store, connections, name, config, replace):
+def save(store, connections, name, config, replace, renamed):
     store.project(config["project"]["id"])
     name = " ".join(name.split())
     if not name or not name.isprintable():
@@ -79,7 +84,7 @@ def save(store, connections, name, config, replace):
     now = stamp()
     template = dict(template_id=old["template_id"] if old else token()[:24], name=name, saved_from=config["project"]["name"],
                     created_at=old["created_at"] if old else now, updated_at=now,
-                    team=without_project(store, connections, config))
+                    team=without_project(store, connections, config, renamed))
     store.put("team_template", template["template_id"], template)
     return template
 
@@ -113,13 +118,25 @@ def fit(connections, validator, template, root):
     def here(folder_id):
         return look(dict(folder_id=folder_id, path="."))
 
+    def look_log(log):
+        path, problem = here(log["folder_id"])
+        return path, problem or ("link" if look(dict(folder_id=log["folder_id"], path=".handoff"))[1] == "link" else None)
+
     folders = [dict(id=folder["id"], path=resolve(dict(folders=main), ref(folder["path"])).as_posix())
                for folder in team["folders"] if here(folder["id"])[1] is None]
     ids = {folder["id"] for folder in folders}
-    logs = [log for log in team["logs"] if log["folder_id"] in ids]
+    logs = [log for log in team["logs"] if look_log(log)[1] is None]
     kept = {log["id"] for log in logs}
-    protected = [ref(".git"), ref(".agents")]
-    protected += [r for r in team["protected_paths"] if r["folder_id"] in ids and r not in protected]
+    protected, warnings = [ref(".git"), ref(".agents")], []
+    for value in protected:
+        if look(value)[1] == "link":
+            raise Problem(422, "invalid_path", f"{value['path']} is a link in this folder. MAS could not protect it, so this folder cannot get a team.")
+    for value in team["protected_paths"]:
+        path, problem = look(value)
+        if problem == "link":
+            warnings.append(f"The saved team protects {path}. It is a link here, so MAS cannot protect it.")
+        elif value["folder_id"] in ids and value not in protected:
+            protected.append(value)
     agents = []
     for source in team["agents"]:
         agent = {name: source[name] for name in KEPT if name in source}
@@ -143,7 +160,7 @@ def fit(connections, validator, template, root):
                     row(use, path, problem)
         for log in team["logs"]:
             if log["id"] in source["log_ids"] and log["id"] not in kept:
-                row("log", *here(log["folder_id"]))
+                row("log", *look_log(log))
         if source["log_ids"] and not agent["log_ids"]:
             # Without a log nobody could write to this agent. It gets the one of the project folder.
             if not any(log["folder_id"] == "root" for log in logs):
@@ -168,8 +185,8 @@ def fit(connections, validator, template, root):
             path = look(value)[0]
             next(r for r in rows if r["agent_id"] == agent["id"] and r["use"] == "edits" and r["path"] == path)["problem"] = "protected"
 
-    warnings = [f"The role of {agent['name']} names a folder of the project that this team was saved from. "
-                "Change it if the agent should not look there." for agent in team["agents"] if agent["names_folder"]]
+    warnings += [f"The role of {agent['name']} names a folder of the project that this team was saved from. "
+                 "Change it if the agent should not look there." for agent in team["agents"] if agent["names_folder"]]
     if any(agent["harness"] == "codex" for agent in agents):
         warnings.append(CODEX_NOTE)
     return dict(template=view(template), config=validator.validate(config), folders=rows, warnings=warnings,
@@ -181,6 +198,7 @@ def wanted(connections, agent):
     saved = agent["connection"]
     known = connections.ref(saved["connection_id"])
     problem = (connections.misfit(connections.find(saved["connection_id"]), agent) if known
+               else "The connection of this agent was deleted." if saved["name"] == DELETED
                else f"The connection \"{saved['name']}\" does not exist any more.")
     return dict(agent_id=agent["id"], connection=known or saved, problem=problem)
 
@@ -205,7 +223,7 @@ def install_template_routes(app, runtime, validator, body, mutation):
             except ValidationError as error:
                 raise Problem(422, "validation_error", "Expected a name of at most 80 characters and the configuration of a project.") from error
             config = validator.validate(data["config"])
-            return shown(TeamTemplate, view(save(store, connections, wish.name, config, bool(wish.replace))), 201)
+            return shown(TeamTemplate, view(save(store, connections, wish.name, config, bool(wish.replace), data.get("renamed") or {})), 201)
         return mutation(request, data, action)
 
     @app.delete("/api/v1/templates/{template_id}")

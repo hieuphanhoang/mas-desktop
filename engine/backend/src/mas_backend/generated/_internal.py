@@ -2197,6 +2197,11 @@ class SaveTemplateRequest(BaseModel):
     replace: bool | None = Field(
         False, description='Take the place of the template with this name.'
     )
+    renamed: dict[str, Id] | None = Field(
+        None,
+        description='New agent ID to the one in the saved project.',
+        max_length=256,
+    )
 
 
 class TemplateDraft(BaseModel):

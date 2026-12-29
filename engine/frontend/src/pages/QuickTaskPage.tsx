@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, get, idempotencyKey } from "../api/client";
 import {
-  setAgentConnection, useAgentAction, useApplyProject, useCapabilities, useChooseLead, useConnections, useCreateProject, useInspectFolder, usePreviewProject, useProject, useProjects, useSuggestRoster,
+  setAgentConnection, useAgentAction, useApplyProject, useCapabilities, useChooseLead, useConnections, useCreateProject, useInspectFolder, usePreviewProject, useSuggestRoster,
 } from "../api/queries";
 import type {
-  AgentConfig, Capabilities, Connection, ExistingRoster, FolderInspection, Preview, ProjectConfig, ProjectRecord, ProjectSummary, RosterSuggestion, SuggestRosterRequest, TemplateDraft,
+  AgentConfig, Capabilities, Connection, ExistingRoster, FolderInspection, Preview, ProjectConfig, ProjectList, ProjectRecord, ProjectSummary, RosterSuggestion, SuggestRosterRequest, TemplateDraft,
 } from "../api/types";
 import { CodexNetworkGuard } from "../components/CodexNetworkGuard";
 import { PreviewView } from "../components/PreviewView";
@@ -41,11 +41,12 @@ export function QuickTaskPage() {
   const choices = useRef(0);
   const create = useCreateProject();
   const connections = useConnections();
-  // A folder that was opened in the Workspace is a project already. Without a team it can get one here.
-  const projects = useProjects(), root = inspection?.root ?? draft?.project.root;
-  const known = root === undefined ? undefined : projects.data?.items.find((x) => sameFolder(x.root, root));
-  const record = useProject(known?.agent_count === 0 ? known.project_id : undefined).data;
-  const opened = record && isPlain(record.config) ? record : undefined;
+  /** The project of this folder, if it is one already. */
+  const [known, setKnown] = useState<Known | null>(null);
+  const opened = known?.plain;
+  const lookUp = async (root: string) => setKnown(await findProject(root));
+  // Back from a launch after a reload.
+  useEffect(() => { if (launch?.joins && !launch.projectId) void lookUp(launch.config.project.root); }, []);
 
   const put = (l: Launch | null) => { current.current = l; saveLaunch(l); setLaunch(l); };
   const update = (patch: Partial<Launch>) => { if (current.current) put({ ...current.current, ...patch }); };
@@ -58,12 +59,14 @@ export function QuickTaskPage() {
       update({ projectId: r.config.project.id, etag: r.etag });
     } catch (e) {
       if (outcome(e) !== "unanswered") update({ registerKey: idempotencyKey() });
+      if (e instanceof ApiError && e.code === "revision_conflict") void lookUp(l.config.project.root); // somebody changed the project meanwhile
     }
   };
-  const forgetFolder = () => { setInspection(null); setSuggestion(null); setPresetId(null); setDraft(null); setSaved(null); setPaying({}); };
+  const forgetFolder = () => { setInspection(null); setSuggestion(null); setPresetId(null); setDraft(null); setSaved(null); setPaying({}); setKnown(null); };
   const restart = () => { put(null); create.reset(); forgetFolder(); setTask(""); };
 
   if (launch) {
+    const changed = create.error instanceof ApiError && create.error.code === "revision_conflict";
     return (
       <section className="quick">
         <h1 className="h1">Quick Task <span className="muted">({launch.config.project.id})</span></h1>
@@ -77,8 +80,9 @@ export function QuickTaskPage() {
                 {create.error instanceof ApiError && create.error.code === "project_exists" && (
                   <div className="note note--warn small">This id or folder is already registered. Open it from <Link to="/projects">Projects</Link>, or go back and change the id or folder.</div>
                 )}
+                {changed && <div className="note note--warn small">This project was changed in the meantime. Go back, check the team and start again.</div>}
                 <div className="row">
-                  <button type="button" className="btn btn--primary" disabled={create.isPending} onClick={() => void register()}>{create.error ? "Retry registration" : "Register"}</button>
+                  {!changed && <button type="button" className="btn btn--primary" disabled={create.isPending} onClick={() => void register()}>{create.error ? "Retry registration" : "Register"}</button>}
                   <button type="button" className="btn" disabled={create.isPending} onClick={() => { create.reset(); put(null); }}>Back to edit</button>
                 </div>
               </>
@@ -100,16 +104,19 @@ export function QuickTaskPage() {
     setLeadId(template?.template.lead_agent_id ?? undefined);
     setPick((n) => n + 1);
     // From the current draft: a suggestion arrives long after the click that asked for it.
-    setDraft((d) => draftFromPreset(p, d
-      ? { id: d.project.id, name: d.project.name, timezone: d.project.timezone }
-      : opened ? opened.config.project : { id: from.suggested_id, name: from.suggested_name, timezone: localTimezone() }));
+    setDraft((d) => {
+      const team = draftFromPreset(p, d
+        ? { id: d.project.id, name: d.project.name, timezone: d.project.timezone }
+        : opened ? opened.config.project : { id: from.suggested_id, name: from.suggested_name, timezone: localTimezone() });
+      return opened ? joinProject(team, opened.config) : team;
+    });
   };
   const presets = [...(inspection?.presets ?? []), ...(suggestion ? [suggestion.preset] : [])];
   const pays = (a: AgentConfig) => connectionOf(a, paying, saved, connections.data);
   const start = () => {
     if (!draft) return;
     create.reset();
-    const config = normalize(opened ? joinProject(draft, opened.config) : draft), joins = !!opened;
+    const config = normalize(draft), joins = !!opened;
     put(newLaunch(config, task, { leadId: leadAgent(config, leadId)?.id, connections: connectionsToSave(config, (a) => pays(a).id, joins), joins, etag: opened?.etag }));
     void register();
   };
@@ -123,8 +130,8 @@ export function QuickTaskPage() {
       <p className="muted">Pick a folder and a team, then launch. The presets come from the folder's layout, the saved teams from your projects. No model is called unless you ask for a suggestion or send a task.</p>
 
       <h2 className="h2">1. Folder</h2>
-      <InspectForm initialRoot={draft?.project.root ?? ""} onReset={forgetFolder} onResult={setInspection} />
-      {inspection && <InspectionView i={inspection} known={known} joins={opened ? true : known?.agent_count || record ? false : null} />}
+      <InspectForm initialRoot={draft?.project.root ?? ""} onReset={forgetFolder} onResult={async (i) => { await lookUp(i.root); setInspection(i); }} />
+      {inspection && <InspectionView i={inspection} known={known} />}
 
       {(inspection || draft) && (
         <>
@@ -162,8 +169,21 @@ export function QuickTaskPage() {
 
 // ---- stage 1: folder -----------------------------------------------------------------------
 
-function InspectForm({ initialRoot, onReset, onResult }: { initialRoot: string; onReset: () => void; onResult: (i: FolderInspection) => void }) {
+interface Known { project: ProjectSummary; /** Set when it is no more than an opened folder, so that it can get a team here. */ plain?: ProjectRecord & { etag: string } }
+
+/** A folder that was opened in the Workspace is a project already. When MAS cannot look, the registration says it later. */
+async function findProject(root: string): Promise<Known | null> {
+  try {
+    const project = (await get<ProjectList>("/projects?limit=100")).data.items.find((x) => sameFolder(x.root, root));
+    if (!project) return null;
+    const { data, etag } = await get<ProjectRecord>(`/projects/${encodeURIComponent(project.project_id)}`);
+    return { project, plain: isPlain(data.config) ? { ...data, etag: etag ?? `"${data.revision}"` } : undefined };
+  } catch { return null; }
+}
+
+function InspectForm({ initialRoot, onReset, onResult }: { initialRoot: string; onReset: () => void; onResult: (i: FolderInspection) => Promise<void> }) {
   const inspect = useInspectFolder();
+  const [busy, setBusy] = useState(false);
   const [root, setRoot] = useState(initialRoot);
   const [key, setKey] = useState(() => idempotencyKey());
   const [invalid, setInvalid] = useState(false);
@@ -173,36 +193,36 @@ function InspectForm({ initialRoot, onReset, onResult }: { initialRoot: string; 
     const path = normalizeRoot(root);
     if (!LOCAL_ROOT_RE.test(path)) { setInvalid(true); return; }
     onReset();
+    setBusy(true); // until the folder is known in full: a team that is chosen earlier would miss the project's own settings
     try {
-      onResult(await inspect.mutateAsync({ root: path, key }));
+      await onResult(await inspect.mutateAsync({ root: path, key }));
       setKey(idempotencyKey()); // the next click asks for a new snapshot
     } catch (err) {
       if (outcome(err) !== "unanswered") setKey(idempotencyKey());
-    }
+    } finally { setBusy(false); }
   };
   return (
     <form className="form" onSubmit={submit}>
       <label className="field"><span>Root folder</span>
-        <input name="root-folder" value={root} onChange={(e) => edit(e.target.value)} disabled={inspect.isPending} required placeholder="D:/projects/app or /home/me/app" />
+        <input name="root-folder" value={root} onChange={(e) => edit(e.target.value)} disabled={busy} required placeholder="D:/projects/app or /home/me/app" />
       </label>
       {invalid && <div className="note note--bad small" role="alert">{ROOT_HELP}</div>}
       <ErrorNote error={inspect.error} />
       <div className="row">
-        <button className="btn btn--primary" disabled={inspect.isPending}>{inspect.isPending ? "Inspecting..." : "Inspect folder"}</button>
+        <button className="btn btn--primary" disabled={busy}>{busy ? "Inspecting..." : "Inspect folder"}</button>
         <span className="muted small">Reads the top level only. Nothing is registered or written.</span>
       </div>
     </form>
   );
 }
 
-/** `joins`: whether the project of this folder can get a team here; null while MAS looks. */
-function InspectionView({ i, known, joins }: { i: FolderInspection; known: ProjectSummary | undefined; joins: boolean | null }) {
+function InspectionView({ i, known }: { i: FolderInspection; known: Known | null }) {
   return (
     <div className="panel form">
       <div><strong>{i.suggested_name}</strong> <code>{i.root}</code> {i.has_handoff && <Pill tone="info">has .handoff</Pill>}</div>
-      {known && joins !== null && (joins
-        ? <div className="note small" role="status">This folder is already the project <Link to={`/projects/${known.project_id}`}>{known.name}</Link>, which has no team yet. The team that you choose here is added to it.</div>
-        : <div className="note note--warn small" role="status">This folder already belongs to the project <Link to={`/projects/${known.project_id}`}>{known.name}</Link>, which is set up. Change its team on its page.</div>)}
+      {known && (known.plain
+        ? <div className="note small" role="status">This folder is already the project <Link to={`/projects/${known.project.project_id}`}>{known.project.name}</Link>, which has no team yet. The team that you choose here is added to it.</div>
+        : <div className="note note--warn small" role="status">This folder already belongs to the project <Link to={`/projects/${known.project.project_id}`}>{known.project.name}</Link>, which is set up. Change its team on its page.</div>)}
       {i.top_level_entries.length === 0
         ? <div className="muted small">The folder has no working entries yet.</div>
         : <div className="badges" role="group" aria-label="Top-level entries">{i.top_level_entries.map((e) => <span key={e} className={`badge ${hasGlob(e) ? "badge--warn" : ""}`}>{e}</span>)}</div>}
@@ -347,6 +367,7 @@ function Configure({ draft, setDraft, entries, saved, fixed, connections, pays, 
     !p.timezone.trim() && "Set a timezone.",
     draft.agents.some((a) => !a.name.trim() || !a.model.trim()) && "Every agent needs a name and a model.",
     draft.agents.some((a) => !a.role.trim()) && "Every agent needs a role.",
+    ...draft.agents.filter((a) => !RUNNABLE.includes(a.harness)).map((a) => `Choose another type for ${a.name}. MAS cannot start ${a.harness} yet.`),
     ...draft.agents.filter(usesConnection).map((a) => {
       const { id, problem } = pays(a), c = connections?.find((x) => x.connection_id === id), wrong = c && misfit(c, a);
       return !id ? `Choose a connection for ${a.name}. ${problem}` : wrong && `${a.name}: ${wrong}.`;
@@ -434,7 +455,7 @@ function AgentCard({ a, free, main, caps, connections, pays, onPays, onChange }:
         <label className="field"><span>Name</span><input name={`${a.id}-name`} value={a.name} maxLength={80} onChange={(e) => onChange({ ...a, name: e.target.value })} /></label>
         <label className="field"><span>Harness</span>
           <select name={`${a.id}-harness`} value={a.harness} onChange={(e) => onChange(withHarness(a, e.target.value as AgentConfig["harness"]))}>
-            {RUNNABLE.map((h) => <option key={h} value={h}>{h}{h === "relay" ? " (you paste briefs)" : ""}</option>)}
+            {[...(RUNNABLE.includes(a.harness) ? [] : [a.harness]), ...RUNNABLE].map((h) => <option key={h} value={h}>{h}{h === "relay" ? " (you paste briefs)" : ""}</option>)}
           </select>
         </label>
       </div>
@@ -526,12 +547,13 @@ function RegisteredSteps({ projectId, launch, update, onRestart }: { projectId: 
     update({ adopt, previewKey: key });
     try {
       // The Owner saw this name before the start, so another order of the team must not change it later.
-      if (launch.leadId && !launch.leadSaved && launch.config.agents.filter(canLead).length > 1) {
+      // A project that existed before may remember the lead of an earlier team.
+      if (launch.leadId && !launch.leadSaved && (launch.joins || launch.config.agents.filter(canLead).length > 1)) {
         await chooseLead.mutateAsync({ agent_id: launch.leadId, key: idempotencyKey() });
         update({ leadSaved: true });
       }
       if (!launch.connectionsSaved) {
-        // A project that existed before may still hold a session of an agent with the same name; this team starts anew.
+        // It may also hold a session of an agent with the same ID; this team starts anew.
         for (const [agent, connection_id] of Object.entries(launch.connections ?? {}))
           await setAgentConnection(projectId, agent, { connection_id, start_new_session: true, key: idempotencyKey() });
         update({ connectionsSaved: true });

@@ -175,6 +175,21 @@ def test_a_link_does_not_lead_back_into_the_old_project(client, old, new):
     assert {r[3] for r in rows(draft, "server")} == {"link"} and len(draft["config"]["folders"]) == 1
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Junctions")
+def test_a_protected_path_or_a_log_that_is_a_link(client, old, new):
+    template = saved(client, old)
+    (new / "backend").mkdir()
+    junction(Path(old["project"]["root"]), new / "secrets")
+    junction(Path(old["project"]["root"]), new / "backend/.handoff")
+    draft = fit(client, template, new)
+    assert "The saved team protects secrets. It is a link here, so MAS cannot protect it." in draft["warnings"]
+    assert draft["config"]["guard_policy"]["protected_paths"] == [ref(".git", "root"), ref(".agents", "root")]
+    assert ("server", "log", "backend", "link") in rows(draft) and agent(draft, "server")["log_ids"] == ["shared"]
+    junction(Path(old["project"]["root"]), new / ".agents")
+    message = problem(mutate(client, "POST", f"/templates/{template['template_id']}/draft", dict(root=new.as_posix())), 422, "invalid_path")
+    assert message.startswith(".agents is a link in this folder.")
+
+
 def test_instructions_of_its_own(client, old, new):
     (Path(old["project"]["root"]) / "team").mkdir()
     (Path(old["project"]["root"]) / "team/builder.md").write_text("Be brief.")
@@ -213,7 +228,7 @@ def test_two_folders_change_names(client, old, new):
     assert agent(draft, "server")["owns"] == [ref("api", "app")]
 
 
-def test_a_connection_that_is_gone_or_changed_is_never_replaced(client, old, new):
+def test_a_connection_that_is_gone_or_changed_is_never_replaced(client, app, old, new):
     key = add(client, "openai")
     chosen = dict(connection_id=key["connection_id"])
     mutate(client, "PUT", "/projects/old/agents/reviewer/connection", chosen)
@@ -228,9 +243,30 @@ def test_a_connection_that_is_gone_or_changed_is_never_replaced(client, old, new
     assert mutate(client, "DELETE", "/connections/" + key["connection_id"]).status_code == 200
     assert reviewer() == dict(agent_id="reviewer", connection=dict(chosen, name="Work key", kind="api_key"),
                               problem='The connection "Work key" does not exist any more.')
-    # The editor may hold an agent that its connection does not fit any more. Then no preference is noted.
+
+    # An agent whose connection cannot be used is no agent without a preference: the next project has to choose, too.
+    other = add(client, "openai", "Another key")
+    mutate(client, "PUT", "/projects/old/agents/reviewer/connection", dict(connection_id=other["connection_id"]))
+    changed = copy.deepcopy(old)
+    changed["agents"][1].update(harness="opencode", model="google/gemini-4")
+    template = saved(client, changed, "Changed type")
+    assert "must start with openai/" in reviewer()["problem"]
+    app.state.store.remove("connection", other["connection_id"])
+    template = saved(client, old, "Deleted key")
+    assert reviewer()["problem"] == "The connection of this agent was deleted."
     old["agents"][1].update(harness="relay", launch_mode="manual", invocation="relay")
     assert saved(client, old, "By hand")["agents"][1]["connection"] is None
+
+
+def test_an_agent_with_a_new_id_keeps_its_connection_and_its_lead(client, old):
+    """The editor can save a team before the project knows the change."""
+    key = add(client, "openai")
+    mutate(client, "PUT", "/projects/old/agents/reviewer/connection", dict(connection_id=key["connection_id"]))
+    mutate(client, "PUT", "/projects/old/lead", dict(agent_id="reviewer"))
+    config = json.loads(json.dumps(old).replace('"reviewer"', '"qa"'))
+    template = saved(client, config, renamed=dict(qa="reviewer"))
+    assert template["lead_agent_id"] == "qa" and template["agents"][1]["connection"]["name"] == "Work key"
+    problem(save(client, config, "Other", renamed=dict(qa="not an id")), 422, "validation_error")
 
 
 def test_names_replace_and_delete(client, old, monkeypatch):

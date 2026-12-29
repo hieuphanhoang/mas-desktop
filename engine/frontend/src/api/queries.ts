@@ -405,7 +405,7 @@ export const useTemplates = () =>
 export function useSaveTemplate() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ key, ...body }: { name: string; config: ProjectConfig; replace: boolean; key: string }) => (await post<TeamTemplate>("/templates", body, { idempotencyKey: key })).data,
+    mutationFn: async ({ key, ...body }: { name: string; config: ProjectConfig; replace: boolean; renamed: Record<string, string>; key: string }) => (await post<TeamTemplate>("/templates", body, { idempotencyKey: key })).data,
     onSuccess: () => void qc.invalidateQueries({ queryKey: keys.templates }),
   });
 }

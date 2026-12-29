@@ -6,13 +6,19 @@ import type { ProjectConfig } from "../api/types";
 import { Button, ErrorNote } from "./ui";
 
 /** Saves the team as the editor shows it, so that another folder can get the same one. `team` is null while its JSON is broken. */
-export function SaveTemplate({ suggested, team, onClose }: { suggested: string; team: () => ProjectConfig | null; onClose: () => void }) {
+export function SaveTemplate({ suggested, team, renamed, onClose }: {
+  suggested: string;
+  team: () => ProjectConfig | null;
+  /** New agent ID to the one that the saved project knows. */
+  renamed: Record<string, string>;
+  onClose: () => void;
+}) {
   const save = useSaveTemplate();
   const [name, setName] = useState(suggested);
   const taken = save.error instanceof ApiError && save.error.code === "name_taken";
   const submit = (replace: boolean) => {
     const config = team();
-    if (config) save.mutate({ name: name.trim(), config, replace, key: idempotencyKey() });
+    if (config) save.mutate({ name: name.trim(), config, replace, renamed: Object.fromEntries(Object.entries(renamed).filter(([id]) => config.agents.some((a) => a.id === id))), key: idempotencyKey() });
   };
   if (save.data) {
     return (

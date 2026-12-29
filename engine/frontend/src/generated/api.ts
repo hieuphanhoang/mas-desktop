@@ -373,8 +373,10 @@ export interface paths {
          *     noted. Kept are roles, levels, who may call whom, the lead, models,
          *     efforts, folders inside the project and the preferred connection by its
          *     name and ID. Everything else stays behind: folders outside the project,
-         *     permissions, limits, sessions, conversations and MCP servers. 409
-         *     name_taken unless replace is true, 409 too_many_templates at 100.
+         *     permissions, limits, sessions, conversations and MCP servers. For an
+         *     agent whose ID was changed in the editor, renamed says which ID the saved
+         *     project knows it by. 409 name_taken unless replace is true, 409
+         *     too_many_templates at 100.
          */
         post: operations["saveTemplate"];
         delete?: never;
@@ -925,6 +927,7 @@ export interface paths {
          *     connection's agent_harnesses do not hold the agent's type. A conversation
          *     begun with one login is not continued with another: an agent that has a
          *     session needs start_new_session: true, otherwise 409 new_session_needed.
+         *     With start_new_session it starts a new one also when the connection stays.
          *     409 agent_busy while it works, waits in an Owner terminal or is unknown.
          */
         put: operations["setAgentConnection"];
@@ -2230,6 +2233,10 @@ export interface components {
              * @default false
              */
             replace: boolean;
+            /** @description New agent ID to the one in the saved project. */
+            renamed?: {
+                [key: string]: components["schemas"]["Id"];
+            };
         };
         TemplateDraft: {
             template: components["schemas"]["TeamTemplate"];

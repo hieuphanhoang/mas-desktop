@@ -146,7 +146,6 @@ test("a folder that is open in the Workspace gets the team, with its own setting
   fireEvent.change(root, { target: { value: ROOT } });
   click("Inspect folder");
   expect(await screen.findByText(/which has no team yet. The team that you choose here is added to it./)).toBeInTheDocument();
-  await waitFor(() => expect(sent("GET /api/v1/projects/opened")).toHaveLength(1));
   fireEvent.click(await screen.findByRole("button", { name: /^Web team/ }));
   await screen.findByRole("region", { name: "The saved team in this folder" });
   expect(screen.getByLabelText("Project id")).toBeDisabled();
@@ -158,14 +157,78 @@ test("a folder that is open in the Workspace gets the team, with its own setting
   const put = sent("PUT /api/v1/projects/opened")[0], config = put.body as ProjectConfig;
   expect(put.headers.get("If-Match")).toBe('"r7"');
   expect(config.project).toEqual(known.project);
+  expect(config.folders).toEqual([{ id: "root", path: "d:/work/Second" }]);
   expect([config.retention, config.agents.length, config.logs.length]).toEqual([known.retention, 2, 1]);
   // It may remember connections of an earlier team, so all of them are set.
   expect(sent.all.filter((c) => c.url.pathname.endsWith("/connection")).map((c) => (c.body as { connection_id: string }).connection_id)).toEqual(["claude", "codex"]);
   expect(sent("POST /api/v1/projects/opened/preview")[0].headers.get("If-Match")).toBe('"r8"');
 });
 
+test("a team for an opened folder keeps the project's own rules, and one agent alone becomes the lead", async () => {
+  const known = { ...emptyConfig("opened", "Customer portal", "d:/work/Second", "Asia/Bangkok"), logs: [] };
+  known.guard_policy = { ...known.guard_policy, mode: "advisory", protected_paths: [ref("src/secrets")] };
+  known.call_policy = { ...known.call_policy, run_timeout_seconds: 7200 };
+  const sent = open({
+    "GET /api/v1/projects": () => ({ items: [summary({})], next_cursor: null }),
+    "GET /api/v1/projects/opened": () => reply(200, record(known, "r7"), { ETag: '"r7"' }),
+    "PUT /api/v1/projects/opened": (_u, init) => reply(200, record(JSON.parse(String(init!.body)), "r8"), { ETag: '"r8"' }),
+    "PUT /api/v1/projects/opened/lead": () => ({ agent_id: "builder", name: "Builder", chosen: true, problem: null }),
+    "PUT /api/v1/projects/opened/agents/builder/connection": () => ({}),
+    "POST /api/v1/projects/opened/preview": () => reply(200, { preview_id: "pv", project_id: "opened", revision: "r8", expires_at: "2026-12-29T12:00:00Z", can_apply: true, warnings: [], changes: [] }),
+  });
+  fireEvent.change(screen.getByLabelText("Root folder"), { target: { value: ROOT } });
+  click("Inspect folder");
+  fireEvent.click(await screen.findByRole("button", { name: /^Solo/ }));
+  expect(screen.getByLabelText("Project name")).toHaveValue("Customer portal");
+  expect(screen.getByText("Protected from every agent: src/secrets, .git, .agents.")).toBeInTheDocument();
+  expect(screen.getByText(/Builder cannot own src: it overlaps the protected path src\/secrets/)).toBeInTheDocument();
+  fireEvent.change(card("builder").getByLabelText(/^Owns/), { target: { value: "docs" } });
+  click("Register and preview");
+  await waitFor(() => expect(sent("POST /api/v1/projects/opened/preview")).toHaveLength(1));
+  const config = sent("PUT /api/v1/projects/opened")[0].body as ProjectConfig;
+  expect(config.project).toEqual(known.project);
+  expect(config.folders).toEqual([{ id: "root", path: "d:/work/Second" }]);
+  expect([config.guard_policy.mode, config.call_policy.run_timeout_seconds, config.guard_policy.protected_paths.length]).toEqual(["advisory", 7200, 3]);
+  expect(sent("PUT /api/v1/projects/opened/lead")[0].body).toEqual({ agent_id: "builder" });
+});
+
+test("a project that changed in the meantime is read again before the next try", async () => {
+  let revision = "r7";
+  const known = { ...emptyConfig("opened", "Opened folder", ROOT, "UTC"), logs: [] };
+  const sent = open({
+    "GET /api/v1/projects": () => ({ items: [summary({})], next_cursor: null }),
+    "GET /api/v1/projects/opened": () => reply(200, record(known, revision), { ETag: `"${revision}"` }),
+    "PUT /api/v1/projects/opened": (_u, init) => (new Headers(init!.headers).get("If-Match") === '"r8"' ? reply(200, record(JSON.parse(String(init!.body)), "r9"), { ETag: '"r9"' }) : fail(409, "revision_conflict")),
+  });
+  fireEvent.change(screen.getByLabelText("Root folder"), { target: { value: ROOT } });
+  click("Inspect folder");
+  fireEvent.click(await screen.findByRole("button", { name: /^Solo/ }));
+  revision = "r8"; // somebody saves the project in another window
+  click("Register and preview");
+  expect(await screen.findByText(/This project was changed in the meantime/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Retry registration/ })).not.toBeInTheDocument();
+  await waitFor(() => expect(sent("GET /api/v1/projects/opened")).toHaveLength(2));
+  click("Back to edit");
+  click("Register and preview");
+  expect(await screen.findByText(/^Registered as/)).toBeInTheDocument();
+});
+
+test("agent types that cannot run, and what pays for opencode", async () => {
+  const draft = saved();
+  draft.config.agents[1].harness = "gemini";
+  draft.connections = draft.connections.slice(0, 1);
+  open({ "POST /api/v1/templates/t1/draft": () => reply(200, draft) });
+  await choose();
+  expect(card("reviewer").getByLabelText("Harness")).toHaveValue("gemini");
+  expect(screen.getByText("Choose another type for Reviewer. MAS cannot start gemini yet.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Register and preview" })).toBeDisabled();
+  fireEvent.change(card("reviewer").getByLabelText("Harness"), { target: { value: "opencode" } });
+  expect(card("reviewer").getByText(/A login stored in opencode: a subscription, or a key that is billed per use/)).toBeInTheDocument();
+  expect(within(card("reviewer").getByLabelText("Harness")).queryByRole("option", { name: "gemini" })).not.toBeInTheDocument();
+});
+
 test("a folder whose project has a team is not set up twice", async () => {
-  open({ "GET /api/v1/projects": () => ({ items: [summary({ agent_count: 2 })], next_cursor: null }) });
+  open({ "GET /api/v1/projects": () => ({ items: [summary({ agent_count: 2 })], next_cursor: null }), "GET /api/v1/projects/opened": () => reply(200, record(team(), "r7"), { ETag: '"r7"' }) });
   fireEvent.change(screen.getByLabelText("Root folder"), { target: { value: ROOT } });
   click("Inspect folder");
   expect(await screen.findByText(/which is set up. Change its team on its page./)).toBeInTheDocument();
@@ -220,6 +283,7 @@ test("the editor saves the team as it is shown, and replaces a saved one only on
   render(<Wrap path="/projects/first" route="/projects/:projectId"><ProjectsPage /></Wrap>);
   fireEvent.click(await screen.findByRole("button", { name: "Edit project" }));
   fireEvent.change(screen.getByLabelText("Effort"), { target: { value: "max" } });
+  for (const value of ["agent-", "agent-x"]) fireEvent.change(screen.getByLabelText("Id"), { target: { value } });
   click("Save as template");
   const form = within(screen.getByRole("form", { name: "Save as template" }));
   expect(form.getByLabelText("Name of the team")).toHaveValue("First project team");
@@ -228,8 +292,8 @@ test("the editor saves the team as it is shown, and replaces a saved one only on
   fireEvent.click(form.getByRole("button", { name: "Save template" }));
   fireEvent.click(await form.findByRole("button", { name: "Replace the saved team" }));
   expect(await screen.findByText(/^Saved as Web team/)).toBeInTheDocument();
-  const [first, second] = calls.filter((c) => c.method === "POST").map((c) => c.body as { name: string; replace: boolean; config: ProjectConfig });
-  expect([first.name, first.replace, second.replace]).toEqual(["Web team", false, true]);
+  const [first, second] = calls.filter((c) => c.method === "POST").map((c) => c.body as { name: string; replace: boolean; config: ProjectConfig; renamed: object });
+  expect([first.name, first.replace, second.replace, second.renamed]).toEqual(["Web team", false, true, { "agent-x": "builder" }]);
   // An edit that was not saved yet is in the template, and the project stays as it was.
   expect(second.config.agents[0].effort).toBe("max");
   expect(calls.some((c) => c.method === "PUT")).toBe(false);

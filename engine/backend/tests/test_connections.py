@@ -300,6 +300,15 @@ def test_an_agent_never_falls_back_to_a_sign_in(client, registered):
     assert found["name"] == "Deleted connection" and "Choose another one" in found["problem"]
 
 
+def test_a_new_session_can_be_asked_for_without_another_connection(app, client, registered):
+    runtime = app.state.runtime
+    runtime.save_status("mas-self", dict(runtime.status("mas-self", "codex"), session_id="old-session", session_generation=1))
+    kept = mutate(client, "PUT", A + "/connection", dict(connection_id="codex")).json()["status"]
+    assert kept["session_id"] == "old-session"
+    status = mutate(client, "PUT", A + "/connection", dict(connection_id="codex", start_new_session=True)).json()["status"]
+    assert (status["session_id"], status["session_generation"], status["reason"]) == (None, 2, "The next run starts a new session.")
+
+
 def test_a_connection_that_does_not_fit_a_changed_agent(client, registered):
     saved = add(client, "openai")
     chosen = dict(connection_id=saved["connection_id"])

@@ -16,8 +16,9 @@ export const paidBy = (c: Pick<AgentConnection, "connection_id" | "kind">) =>
   c.kind === "api_key" ? "API key" : c.connection_id === "opencode" ? "CLI login" : "Subscription";
 
 /** What pays with a connection, in words. */
-export const billing = ({ kind, key_hint }: Pick<Connection, "kind" | "key_hint">) =>
-  kind === "sign_in" ? "Subscription" : key_hint === null ? "Own address, without a key" : "API key, billed by the provider";
+export const billing = ({ connection_id, kind, key_hint }: Pick<Connection, "connection_id" | "kind" | "key_hint">) =>
+  connection_id === "opencode" ? "A login stored in opencode: a subscription, or a key that is billed per use"
+    : kind === "sign_in" ? "Subscription" : key_hint === null ? "Own address, without a key" : "API key, billed by the provider";
 
 /** Agents that MAS starts itself. Only these use a connection. */
 export const usesConnection = (a: Pick<AgentConfig, "harness" | "launch_mode">) =>

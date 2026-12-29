@@ -81,11 +81,12 @@ export function outcome(e: unknown): "unanswered" | "uncertain" | "rejected" {
 const STALE_PREVIEW = new Set(["preview_expired", "file_conflict", "apply_conflict", "revision_conflict", "not_found"]);
 export const needsNewPreview = (e: unknown) => e instanceof ApiError && STALE_PREVIEW.has(e.code);
 
-/** An editable draft from a preset: Codex always starts without network, .git and .agents are protected. */
+/** An editable draft from a preset: Codex always starts without network, .git and .agents are protected. Only those of
+ *  the project folder: in another folder of a saved team they could overlap what an agent may edit. */
 export function draftFromPreset(preset: Pick<FolderPreset, "config">, project: Pick<ProjectConfig["project"], "id" | "name" | "timezone">): ProjectConfig {
   const c = preset.config;
   const kept = c.guard_policy.protected_paths;
-  const missing = c.folders
+  const missing = c.folders.filter((f) => sameFolder(f.path, c.project.root))
     .flatMap((f) => [".git", ".agents"].map((path) => ({ folder_id: f.id, path })))
     .filter((r) => !kept.some((k) => k.folder_id === r.folder_id && k.path === r.path));
   return {
@@ -99,9 +100,18 @@ export function draftFromPreset(preset: Pick<FolderPreset, "config">, project: P
 /** A project as the Workspace makes it for an opened folder. Whatever else it had, a team would replace. */
 export const isPlain = (c: ProjectConfig) =>
   !c.agents.length && !c.logs.length && !c.levels.length && !c.rituals.length && c.folders.length === 1 && c.folders[0].id === "root";
-/** The team for such a project. Its own settings stay. */
+/** The team for such a project. Its own settings stay: name, limits, guard mode, protected paths and how long things are kept. */
 export const joinProject = (team: ProjectConfig, known: ProjectConfig): ProjectConfig => ({
-  ...team, project: { ...known.project, name: team.project.name, timezone: team.project.timezone }, retention: known.retention, adapter_options: known.adapter_options,
+  ...team,
+  project: { ...known.project, name: team.project.name, timezone: team.project.timezone },
+  // Windows ignores the case of a path; the project keeps its own spelling.
+  folders: team.folders.map((f) => ({ ...f, path: known.project.root + f.path.slice(team.project.root.length) })),
+  call_policy: { ...known.call_policy, mode: team.call_policy.mode, allowed_edges: team.call_policy.allowed_edges },
+  guard_policy: {
+    ...known.guard_policy,
+    protected_paths: [...known.guard_policy.protected_paths, ...team.guard_policy.protected_paths.filter((r) => !known.guard_policy.protected_paths.some((k) => k.folder_id === r.folder_id && k.path === r.path))],
+  },
+  retention: known.retention, adapter_options: known.adapter_options,
 });
 
 /** Windows takes D:/App and d:/app for the same folder. */
