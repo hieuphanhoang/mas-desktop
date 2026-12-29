@@ -1,7 +1,9 @@
 """The Owner's acceptance is apart from what agents write."""
+from mas_backend.logs import speakers
+
 from conftest import mutate
 from test_api import contract_response
-from test_attention import close, sign
+from test_attention import close, sign, thread_file
 from test_runtime import P, REF, live  # noqa: F401
 
 THREAD = f"{P}/logs/main/threads/{REF['thread_id']}"
@@ -38,6 +40,27 @@ def test_only_the_owner_accepts_and_a_later_comment_makes_it_old(live):  # noqa:
     assert decision(client) == dict(accepted_at=done.json()["accepted_at"], current=False)
     assert accept(client).json()["current"]
     assert accept(client, False).json() == decision(client) == dict(accepted_at=None, current=False)
+
+
+def test_a_comment_after_an_open_code_block_or_a_changed_one_makes_it_old_too(live):  # noqa: F811
+    client, _, config = live
+    sign(config, "AGENT-001", "Codex", "```npm test```\n\n```\nthe output was cut")
+    assert accept(client).json()["current"]
+    path = thread_file(config, "AGENT-001")
+    text = path.read_text(encoding="utf-8")
+    sign(config, "AGENT-001", "Codex", "One more change.")
+    assert speakers(path.read_text(encoding="utf-8")) == [*speakers(text), "Codex"]
+    assert not decision(client)["current"]
+    path.write_text(text, encoding="utf-8")
+    assert decision(client)["current"]
+    path.write_text(text.replace("was cut", "was fine"), encoding="utf-8")
+    assert not decision(client)["current"]
+
+
+def test_who_signed_a_thread():
+    signed = "**[{}, 2410, 0713]**\n\n".format
+    assert speakers(signed("Codex") + "~~~~\n" + signed("Fable") + "~~~\n~~~~\n" + signed("Owner")) == ["Codex", "Owner"]
+    assert speakers("```a```\n" + signed("Codex") + "```\nopen\n" + signed("Fable")) == ["Codex", "Fable"]
 
 
 def test_a_wrong_request_changes_nothing(live):  # noqa: F811

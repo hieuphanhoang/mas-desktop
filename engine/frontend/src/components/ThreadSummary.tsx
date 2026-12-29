@@ -24,10 +24,12 @@ function Target({ c, onOpen }: { c: Change; onOpen: (file: NonNullable<Change["f
   return <code>{c.text}</code>;
 }
 
-export function ThreadSummaryPanel({ r, comments, revision, onShow }: { r: ThreadRef; comments: Comment[]; revision: string; onShow: Show }) {
+export function ThreadSummaryPanel({ r, comments, hidden, to, revision, onShow }: {
+  r: ThreadRef; comments: Comment[]; hidden: number; to: string | null; revision: string; onShow: Show;
+}) {
   const project = useProject(r.project_id);
   const config = project.data?.config;
-  const s = useMemo(() => summarize(comments, config), [comments, config]);
+  const s = useMemo(() => summarize(comments, to, config), [comments, to, config]);
   const [all, setAll] = useState(false);
   const nav = useNavigate();
   if (!s) return null;
@@ -44,13 +46,14 @@ export function ThreadSummaryPanel({ r, comments, revision, onShow }: { r: Threa
   return (
     <section className="panel" aria-label="Summary">
       <h2 className="h2">Summary</h2>
+      {hidden > 0 && <div className="muted small">{hidden === 1 ? "One signed comment is" : `${hidden} signed comments are`} inside a code block of another comment and not counted here.</div>}
       <dl className="facts facts--wide">
         <dt>Request</dt><dd><Said q={s.request} onShow={onShow} /></dd>
         <dt>Latest reply</dt><dd>{s.reply ? <Said q={s.reply} onShow={onShow} /> : <span className="muted">No reply yet.</span>}</dd>
         <dt>Linked changes</dt>
         <dd>
           {!shown.length && <span className="muted">No file, commit or pull request was named.</span>}
-          {shown.map((c) => <div key={`${c.file?.folder_id}:${c.text}`}><Target c={c} onOpen={open} /> <From q={c} onShow={onShow} /></div>)}
+          {shown.map((c, i) => <div key={i}><Target c={c} onOpen={open} /> <From q={c} onShow={onShow} /></div>)}
           {s.changes.length > shown.length && <Button type="button" onClick={() => setAll(true)}>Show {s.changes.length - shown.length} more</Button>}
           {shown.length > 0 && <div className="muted small">Named by the agents. MAS does not check who changed them.</div>}
         </dd>
@@ -60,10 +63,14 @@ export function ThreadSummaryPanel({ r, comments, revision, onShow }: { r: Threa
           {s.evidence.map((c, i) => (
             <div key={i}>{c.file || c.href ? <>Linked: <Target c={c} onOpen={open} /></> : <>Pasted output: <code>{c.text}</code></>} <From q={c} onShow={onShow} /></div>
           ))}
-          {s.evidenceOld && <div className="note note--warn small">Somebody reported more work after this output.</div>}
+          {s.evidenceLater && <div className="muted small">{s.evidenceLater} wrote again after this output.</div>}
           {s.claims.map((c, i) => <div key={i}>Reported by {c.name}: <q>{c.text}</q> <From q={c} onShow={onShow} /></div>)}
         </dd>
-        <dt>Review</dt><dd><Verdict v={s.review} onShow={onShow} /></dd>
+        <dt>Review</dt>
+        <dd>
+          {!s.reviews.length && <strong>Not reviewed</strong>}
+          {s.reviews.map((v) => <Verdict key={v.n} v={v} onShow={onShow} />)}
+        </dd>
         <dt>Your decision</dt>
         <dd>
           {s.owner && <div>You wrote: <q>{s.owner.text}</q> <From q={s.owner} onShow={onShow} /></div>}
@@ -74,19 +81,18 @@ export function ThreadSummaryPanel({ r, comments, revision, onShow }: { r: Threa
   );
 }
 
-function Verdict({ v, onShow }: { v: Review | null; onShow: Show }) {
-  if (!v) return <strong>Not reviewed</strong>;
+function Verdict({ v, onShow }: { v: Review; onShow: Show }) {
   return (
-    <>
+    <div>
       {v.problem && <strong>No independent review</strong>}
       <div>
         {!v.problem && v.result && <><Pill tone={v.result === "approved" ? "ok" : "warn"}>{v.result === "approved" ? "approved" : "changes requested"}</Pill> </>}
         {v.problem && `Reported by ${v.name}: `}<q>{v.text}</q> <From q={v} onShow={onShow} />
       </div>
-      {v.problem === "own" && <div className="muted small">{v.name} also reported changes of their own in this thread, so this does not count as a review.</div>}
+      {v.problem === "own" && <div className="muted small">{v.name} also reported work of their own in this thread, so this does not count as a review.</div>}
       {v.problem === "unknown" && <div className="muted small">No other member reported this work, so MAS cannot tell whether {v.name} wrote it.</div>}
-      {v.old && <div className="note note--warn small">Somebody reported more work after this verdict.</div>}
-    </>
+      {v.later && <div className="muted small">{v.later} wrote again after this verdict.</div>}
+    </div>
   );
 }
 

@@ -24,17 +24,20 @@ def replies(markdown, name):
 
 
 def speakers(markdown):
-    """Who signed each comment of a thread, in order. A signature inside a code block is none."""
-    found, fence = [], None
-    for line in markdown.splitlines():
-        match = re.match(r"^\s*(`{3,}|~{3,})", line)
-        if match:
-            marker = match.group(1)[0]
-            fence = None if fence == marker else marker if fence is None else fence
-        if fence is None:
-            match = re.fullmatch(r"\*\*\[([^,\]]+),\s*\d{4},\s*\d{4}\]\*\*\s*", line)
+    """Who signed each comment of a thread, in order. A signature inside a code block is none, but a block that
+    is never closed is no block: it would hide every comment after it."""
+    lines, found, n = markdown.splitlines(), [], 0
+    while n < len(lines):
+        fence = re.match(r"\s*(?:(`{3,})[^`]*|(~{3,}).*)$", lines[n])
+        if fence:
+            mark = fence.group(1) or fence.group(2)
+            closing = re.compile(rf"\s*{re.escape(mark[0])}{{{len(mark)},}}\s*$")
+            n = next((m for m in range(n + 1, len(lines)) if closing.match(lines[m])), n)
+        else:
+            match = re.fullmatch(r"\*\*\[([^,\]]+),\s*\d{4},\s*\d{4}\]\*\*\s*", lines[n])
             if match:
                 found.append(match.group(1).strip())
+        n += 1
     return found
 
 

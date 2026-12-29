@@ -93,7 +93,7 @@ function History({ rows }: { rows: HistoryRow[] }) {
 export function ThreadView({ r }: { r: ThreadRef }) {
   const q = useThread(r, true);
   const markdown = q.data?.markdown ?? "";
-  const { head, comments } = useMemo(() => splitThread(markdown), [markdown]);
+  const { head, comments, hidden } = useMemo(() => splitThread(markdown), [markdown]);
   if (q.isLoading) return <Loading />;
   if (!q.data) return <ErrorNote error={q.error} />;
   const m = q.data.metadata;
@@ -111,7 +111,7 @@ export function ThreadView({ r }: { r: ThreadRef }) {
       <div className="muted small">{m.type} - {m.from_name} -&gt; {m.to_name} - updated {fmtTime(m.updated_at)} - revision <code>{m.revision}</code></div>
       <ErrorNote error={q.error} />
       {m.parse_errors.length > 0 && <ul className="note note--warn">{m.parse_errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
-      {r.thread_id.startsWith("AGENT-") && <ThreadSummaryPanel r={r} comments={comments} revision={m.revision} onShow={show} />}
+      {r.thread_id.startsWith("AGENT-") && <ThreadSummaryPanel r={r} comments={comments} hidden={hidden} to={m.to_name} revision={m.revision} onShow={show} />}
       <Markdown source={head} />
       {comments.map((c) => (
         <section key={c.n} id={`comment-${c.n}`} className="comment" tabIndex={-1} aria-label={`Comment ${c.n} by ${c.name}`}>

@@ -80,9 +80,9 @@ test("somebody who approves their own work is quoted, but it is no review", asyn
   const s = await summary();
   expect(s.getByText("3 passed in 1s")).toBeInTheDocument();
   expect(s.queryByText("No test evidence")).toBeNull();
-  expect(s.getByText("Somebody reported more work after this output.")).toBeInTheDocument();
+  expect(s.getByText("Builder wrote again after this output.")).toBeInTheDocument();
   expect(s.getByText("No independent review")).toBeInTheDocument();
-  expect(s.getByText(/Builder also reported changes of their own/)).toBeInTheDocument();
+  expect(s.getByText(/Builder also reported work of their own/)).toBeInTheDocument();
   expect(s.queryByText("approved")).toBeNull();
 });
 
