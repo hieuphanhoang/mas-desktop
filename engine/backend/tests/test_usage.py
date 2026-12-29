@@ -93,6 +93,18 @@ def test_a_run_reports_what_it_used(harness, tmp_path):
     assert turn(fake(harness, tmp_path, "crash"), tmp_path)[0].usage is None
 
 
+def test_wrong_counts_of_older_chats_are_left_out(app, client, registered):
+    """MAS 0.1 noted the total of the whole session for Codex, and left out what agy read from its cache."""
+    for n, connection in enumerate(("codex", "agy", "claude")):
+        chat_id = f"old{n}"
+        app.state.store.put("chat", chat_id, dict(chat_id=chat_id, project_id="mas-self"))
+        app.state.store.put("chat_message", f"{chat_id}-000001", dict(
+            message_id=f"{chat_id}-000001", role="answer", state="done", model="m", created_at=usage.stamp(),
+            connection=dict(connection_id=connection, name=connection, kind="sign_in"), usage=dict(input_tokens=500, output_tokens=5)))
+    found = {item["connection"]["connection_id"]: (item["chat_turns"], item["input_tokens"], item["cached_input_tokens"]) for item in report(client)["items"]}
+    assert found == dict(codex=(1, None, None), agy=(1, None, None), claude=(1, 500, None))
+
+
 def test_agy_adds_up_the_turns_of_one_run(project, tmp_path):  # noqa: F811
     """After a refusal MAS asks it to go on, and each of these turns has a count of its own."""
     refused = [[["write_file", dict(Path=str(tmp_path / "outside.txt"), Content="x")]]]

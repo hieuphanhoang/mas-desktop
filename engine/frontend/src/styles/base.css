@@ -481,3 +481,16 @@ body.resizing { cursor: col-resize; user-select: none; }
 .steps { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 14px; }
 .step { min-width: 0; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .step > .form { margin-top: 10px; }
+/* ---------------------------------------------------------------- usage */
+.usage__bar { gap: 8px 28px; margin: 14px 0 12px; }
+.usage { margin-bottom: 8px; }
+.usage th:not(:first-child), .usage td { text-align: right; font-variant-numeric: tabular-nums; }
+.usage :is(tbody, tfoot) th { font: 600 14px/1.45 var(--font); letter-spacing: 0; text-transform: none; color: var(--ink); background: none; min-width: 170px; overflow-wrap: anywhere; border-bottom-color: var(--line); }
+.usage tfoot :is(th, td) { border-top: 1px solid var(--line-strong); border-bottom: 0; }
+.usage tbody tr:last-child th { border-bottom: 0; }
+.usage__partial { display: block; color: var(--ink-2); }
+.quota { margin: 0 0 14px; }
+.quota > p { margin: 0 0 6px; }
+.quota__limit { display: grid; grid-template-columns: 130px minmax(100px, 260px) minmax(0, 1fr); gap: 4px 12px; align-items: center; }
+.meter { height: 8px; border-radius: 4px; background: var(--chart-soft); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 4px; background: var(--chart); }

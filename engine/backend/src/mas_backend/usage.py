@@ -15,6 +15,7 @@ from .generated import UsagePeriod, UsageReport
 COUNTS = ("input_tokens", "cached_input_tokens", "output_tokens")
 DAYS = dict(today=0, week=6)  # before today
 KEPT = timedelta(days=8)  # so long the counts of a deleted chat stay
+WRONG_BEFORE = ("codex", "agy")  # MAS 0.1 noted the total of the whole session for the one, and left out the cache for the other
 CHARGES = {"openrouter.ai": "credits"}  # hosts that say in each answer what they charged, and in which unit
 
 
@@ -172,6 +173,8 @@ def report(store, connections, answering, period, now=None):
 
     def add(kind, project_id, value, running):
         connection, usage = value.get("connection"), value.get("usage") or {}
+        if connection and connection["connection_id"] in WRONG_BEFORE and "cached_input_tokens" not in usage:
+            usage = {}
         row = rows.setdefault((project_id, connection and connection["connection_id"], value.get("model")), dict(
             project_id=project_id, project_name=names.get(project_id, project_id), model=value.get("model"),
             connection=connection and (connections.ref(connection["connection_id"]) or connection),

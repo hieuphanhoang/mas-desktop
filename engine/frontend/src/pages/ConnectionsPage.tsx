@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { idempotencyKey } from "../api/client";
 import {
   useCapabilities, useConnectionStatus, useConnections, useCreateConnection, useDeleteConnection, useOpenSignIn, useTestConnection, useUpdateConnection,
@@ -8,6 +8,7 @@ import type { AdapterCapability, Connection, ConnectionStatus, ConnectionTest } 
 import { AgentTypes } from "../components/AgentTypes";
 import { Glyph, Icon, type Harness } from "../components/icons";
 import { Button, Empty, ErrorNote, Loading, Pill } from "../components/ui";
+import { Usage } from "../components/Usage";
 import { OPENCODE_MODEL, PROVIDERS, type Provider } from "../lib/connections";
 
 const STATES: Record<ConnectionStatus["state"], [string, "ok" | "warn" | "bad" | "off"]> = {
@@ -20,15 +21,22 @@ export function ConnectionsPage() {
   const list = useConnections();
   const caps = useCapabilities();
   const [adding, setAdding] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const usage = params.get("show") === "usage";
   const items = list.data ?? [];
   const keysOnly = items.filter((c) => c.kind === "api_key");
   return (
     <section>
       <h1 className="h1">Connections</h1>
       <p className="muted">A connection pays for the work of agents and chats. MAS never changes to another one by itself.</p>
+      <div className="tabs" role="group" aria-label="Show">
+        <button type="button" className={`tab ${usage ? "" : "tab--on"}`} aria-pressed={!usage} onClick={() => setParams({}, { replace: true })}>Accounts and keys</button>
+        <button type="button" className={`tab ${usage ? "tab--on" : ""}`} aria-pressed={usage} onClick={() => setParams({ show: "usage" }, { replace: true })}>Usage</button>
+      </div>
       <ErrorNote error={list.error} />
       {list.isLoading && <Loading />}
-      {list.data && (
+      {usage && <Usage connections={items} />}
+      {list.data && !usage && (
         <>
           <h2 className="h2">Sign-ins</h2>
           <p className="muted small">Sign in opens a window of the CLI itself. You log in there, and MAS never sees your password or your login.</p>
@@ -51,9 +59,9 @@ export function ConnectionsPage() {
           <div className="cards cards--fill">{keysOnly.map((c) => <ApiKey key={c.connection_id} c={c} />)}</div>
         </>
       )}
-      <ErrorNote error={caps.error} />
-      {list.data && caps.isLoading && <Loading />}
-      {caps.data && <AgentTypes caps={caps.data} />}
+      {!usage && <ErrorNote error={caps.error} />}
+      {list.data && !usage && caps.isLoading && <Loading />}
+      {caps.data && !usage && <AgentTypes caps={caps.data} />}
     </section>
   );
 }
