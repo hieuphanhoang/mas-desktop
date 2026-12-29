@@ -40,6 +40,10 @@ BrowserWindow.prototype.maximize = set(true);
 BrowserWindow.prototype.hide = set(false);
 BrowserWindow.prototype.isVisible = function () { return visible.get(this) ?? false; };
 BrowserWindow.prototype.focus = () => {};
+/** The first loads of the page fail, as when Windows has no network buffers left. */
+let failing = Number(process.env.STUB_FAILED_LOADS ?? 0);
+const { loadURL } = BrowserWindow.prototype;
+BrowserWindow.prototype.loadURL = function (...args) { return failing-- > 0 ? Promise.reject(new Error("ERR_NO_BUFFER_SPACE (-176)")) : loadURL.apply(this, args); };
 Tray.prototype.displayBalloon = (options) => note("balloon", options);
 
 /** What a person does with the mouse: written into command.json by the test. */

@@ -90,6 +90,12 @@ export const pageCrashQuestion: Question<"reload" | "quit"> = {
   buttons: [{ id: "reload", label: "Load the page again" }, { id: "quit", label: "Quit" }],
 };
 
+export const pageFailedQuestion = (reason: string): Question<"again" | "quit"> => ({
+  message: "The page of MAS Desktop could not be loaded.",
+  detail: `The engine and its agents are not affected.\n${reason}`,
+  buttons: [{ id: "again", label: "Load the page again" }, { id: "quit", label: "Quit" }],
+});
+
 export const startFailedQuestion = (reason: string): Question<"again" | "data" | "logs" | "quit"> => ({
   message: "The MAS engine could not start.",
   detail: reason,
