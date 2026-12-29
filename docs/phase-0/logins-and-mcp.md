@@ -1,6 +1,8 @@
 # Which login pays, and MCP isolation (Phase 0)
 
-claude 2.1.355, codex 0.180.0 and opencode 1.19.6 on Windows 11, 25 December 2026. agy is tested in `../cli-agy`.
+> The test code and raw logs were removed on 2026-12-29. The code is in the Git tag `v0.1.2`, in `spikes/cli-login-mcp/`.
+
+claude 2.1.355, codex 0.180.0 and opencode 1.19.6 on Windows 11, 25 December 2026. agy is tested in [agy.md](agy.md).
 
 **Both goals can be met for all three CLIs, but not with the commands MAS uses today (commit `80c7c61`).**
 
@@ -149,7 +151,7 @@ The marker server (`marker_server.py`) writes a line when it is started, so the 
 
 ## Run it again
 
-`uv run --no-project <script>` in this folder. Only `vendor_runs.py` sends a prompt to a real service; its 7 runs (4 claude, 3 codex, 0 opencode) are in [model-runs.md](model-runs.md). In all other scripts the model is a local stub, or the refusing proxy from `D:\tools\net-deny-proxy` stops the request. Logs are in `work/logs`, which git ignores.
+`uv run --no-project <script>` in this folder. Only `vendor_runs.py` sends a prompt to a real service; its 7 runs (4 claude, 3 codex, 0 opencode) are in `model-runs.md`. In all other scripts the model is a local stub, or the refusing proxy from `D:\tools\net-deny-proxy` stops the request. Logs are in `work/logs`, which git ignores.
 
 | Test | Scripts |
 |---|---|

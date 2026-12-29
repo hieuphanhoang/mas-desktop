@@ -127,7 +127,7 @@ To choose the data folder again, quit the app and remove `stateDir` from `settin
 | [src/words.ts](src/words.ts) | Every text of the native dialogs |
 | [packaging/](packaging/) | [build.py](packaging/build.py) makes the installer, [installer.nsh](packaging/installer.nsh) closes a running app and keeps the data |
 | [engine/](engine/README.md) | The MAS engine: Python service (`backend/`), all pages including the Workspace (`frontend/`) and the API contract (`docs/contract/`) |
-| [spikes/](spikes/) | Phase 0 test code. The app does not use it. |
+| [docs/](docs/) | The results of Phase 0. Its test code is in the Git tag `v0.1.2`, in `spikes/`. |
 
 `npm test` compiles the app and runs its tests in about a minute. They start the real app, off screen, with made-up data and simulated agents. The engine has its own tests: `uv run --project engine/backend pytest engine/backend` and `npm --prefix engine/frontend test`. `MAS_DESKTOP_ENGINE` makes the app use the engine in another folder.
 

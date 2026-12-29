@@ -1,5 +1,7 @@
 # Packaging test (Phase 0)
 
+> The test code and raw logs were removed on 2026-12-29. The code is in the Git tag `v0.1.2`, in `spikes/packaging/`.
+
 **Result: PASS on this PC. Not proven on a clean Windows.**
 
 A folder with its own Python, MAS and `uv` starts offline without Python, Node or `uv` on PATH. `mas call` from an agent run works, and so do thread replies. Windows Sandbox is not enabled here, so this used an emptied environment on the owner's PC, not a true clean Windows.
