@@ -43,6 +43,7 @@ def test_a_well_behaved_cli_passes_and_leaves_nothing_behind(harness, tmp_path):
     ("claude", "gate", "did not name the chosen login|login_unclear"), ("codex", "gate", "instead of the subscription"),
     ("claude", "notes", "AGENTS.md did not reach"), ("codex", "deaf", "the question did not reach"),
     ("opencode", "mute", "answer did not come back"), ("codex", "crash", "process_failed"),
+    ("codex", "forgetful", 'a continued session ended with "process_failed"'), ("claude", "forgetful", "a continued session"),
 ])
 def test_each_bad_habit_fails_and_is_named(harness, way, why, tmp_path):
     result = checked(way, harness, tmp_path)

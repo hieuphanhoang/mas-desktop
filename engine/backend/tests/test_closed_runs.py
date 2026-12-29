@@ -139,6 +139,9 @@ def test_every_codex_run_is_closed(tmp_path, monkeypatch):
         assert [argv[i + 1] for i, arg in enumerate(argv) if arg == "--disable"] == ["apps", "plugins"]
         assert ("project_doc_max_bytes=0" in argv) is (profile == "read_only")
         assert not any("windows.sandbox" in arg for arg in argv)
+        # Codex takes this choice only for a new session, which then keeps it.
+        continued = adapter.argv(Request("exact", tmp_path, SESSION, effort="low", permission_profile=profile))
+        assert continued[-3:] == ["resume", SESSION, "-"] and continued[:-3] == [arg for arg in argv[:-1] if arg != "--no-subagents"]
 
 
 def test_one_value_of_the_codex_settings_is_used(tmp_path, monkeypatch):

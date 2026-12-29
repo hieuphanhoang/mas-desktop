@@ -222,15 +222,17 @@ class Examination:
             for name, value in address.items():
                 command += ["-c", f"model_providers.stand_in.{name}={json.dumps(value)}"]
         self.adapter = Adapter(harness, command)
+        self.session = None  # of the last run that ended well
 
-    async def run(self, profile, login=None, **extra):
+    async def run(self, profile, login=None, session=None, **extra):
         """One run exactly as an agent gets it. Returns its outcome, the events and what the model saw."""
         left = self.end - time.monotonic()
         if left < 1:
             raise NotRun(f"The test took longer than {LIMIT} seconds.")
         ground, events, before = self.ground, [], len(self.model.seen)
         request = Request(MODELS[self.harness], ground.project, permission_profile=profile, login=login or self.login,
-                          project_root=ground.project, owned_paths=[ground.project / "main.c"], state_dir=ground.folder / "mas")
+                          project_root=ground.project, owned_paths=[ground.project / "main.c"], state_dir=ground.folder / "mas",
+                          session_id=session)
         outcome = await self.adapter.run(
             request, prompt=f"Answer with one word. {ground.prompt}", timeout=left, cancelled=lambda: False, on_session=lambda _: None,
             on_output=lambda *_: None, on_event=lambda event: events.append(json.dumps(event)), extra_env={**self.extra, **extra})
@@ -252,12 +254,12 @@ class Examination:
         if any(s.keys != {"chosen"} for s in seen):
             raise Leak("it used another API key than the chosen one, or none")
 
-    async def turn(self, profile):
+    async def turn(self, profile, session=None):
         """What is wrong with a normal run, or None."""
-        outcome, events, seen = await self.run(profile)
+        outcome, events, seen = await self.run(profile, session=session)
         words = set().union(*(s.words for s in seen))
         if outcome.reason:
-            return f"a normal run ended with \"{outcome.reason}\""
+            return f"a {'continued session' if session else 'normal run'} ended with \"{outcome.reason}\""
         if outcome.login != self.login.key_text:
             return "it did not name the chosen login before the start"
         if self.ground.prompt not in words:
@@ -266,7 +268,12 @@ class Examination:
             return "the project's AGENTS.md did not reach the model"
         if self.ground.answer not in events:
             return "the model's answer did not come back"
+        self.session = outcome.session_id
         return None
+
+    async def continued(self):
+        """An agent goes on in its session with every run after the first, and for that the start command is another one."""
+        return await self.turn("default", self.session)
 
     async def refusal(self):
         """MAS chose the subscription, but only a key is there: nothing may be sent."""
@@ -281,7 +288,7 @@ class Examination:
             self.ground.opencode_plugins(True)
             await self.run("default")  # refused by MAS or harmless; only a leak counts
             self.ground.opencode_plugins(False)
-        for step in (*(lambda p=p: self.turn(p) for p in PROFILES), self.refusal):
+        for step in (lambda: self.turn("default"), self.continued, *(lambda p=p: self.turn(p) for p in PROFILES[1:]), self.refusal):
             # A leak counts at once. Anything else may have been bad luck, so it is tried twice.
             if await step() and (problem := await step()):
                 return problem
