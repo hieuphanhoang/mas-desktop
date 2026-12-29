@@ -1139,6 +1139,89 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ProjectLead'}
         default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/notes:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}]
+    get:
+      operationId: listProjectNotes
+      security: [{LocalSession: []}]
+      summary: What the Owner wants every agent of this project to know
+      description: |
+        Decisions, constraints and testing instructions, the last changed first.
+        Every run of the project gets the active ones beside its request, with date
+        and source; the request itself stays as the Owner wrote it. They are kept in
+        the MAS database: no project file, configuration or template holds them.
+      responses:
+        '200':
+          description: All notes and how many and how long they may be.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectNoteList'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: addProjectNote
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Write a note, or pin one from a thread
+      description: |
+        For a pinned note, source names a comment of a thread; MAS reads there who
+        wrote it and when. 409 too_many_notes at the limit, 404 when the thread or
+        the comment does not exist.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NewProjectNote'}
+      responses:
+        '201':
+          description: The note. It is active.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectNote'}
+        default: {$ref: '#/components/responses/Error'}
+  /projects/{project_id}/notes/{note_id}:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}, {$ref: '#/components/parameters/NoteId'}]
+    put:
+      operationId: changeProjectNote
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Change a note or switch it off
+      description: |
+        Counts from the next run on. A session that goes on may still remember the
+        old words; every run is told that only the notes it gets count. updated_at
+        changes with the text and the kind, so it says how old the words are. Send
+        the one that the Owner saw: 409 revision_conflict when the words are others
+        by now.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChangedProjectNote'}
+      responses:
+        '200':
+          description: The changed note.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectNote'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: removeProjectNote
+      security: [{LocalSession: [], CsrfToken: []}]
+      summary: Remove a note
+      description: The next run does not get it. The thread that it came from stays as it is.
+      parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [note_id, removed]
+                properties:
+                  note_id: {$ref: '#/components/schemas/Id'}
+                  removed: {const: true}
+        default: {$ref: '#/components/responses/Error'}
   /projects/{project_id}/agents:
     parameters: [{$ref: '#/components/parameters/ProjectId'}]
     get:
@@ -2001,6 +2084,11 @@ components:
       in: path
       required: true
       schema: {$ref: '#/components/schemas/Id'}
+    NoteId:
+      name: note_id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
     TemplateId:
       name: template_id
       in: path
@@ -2797,6 +2885,65 @@ components:
         name: {type: [string, 'null'], maxLength: 80}
         chosen: {type: boolean, description: False while the first member with a log is used.}
         problem: {type: [string, 'null'], maxLength: 2000, description: Why the chosen lead cannot be used any more.}
+    NoteKind:
+      type: string
+      enum: [decision, constraint, testing, note]
+    NoteText: {type: string, minLength: 1, maxLength: 600}
+    NoteSource:
+      type: object
+      additionalProperties: false
+      required: [thread_ref, comment, name, time]
+      properties:
+        thread_ref: {$ref: '#/components/schemas/ThreadRef'}
+        comment: {type: integer, minimum: 1, description: 1 is the first comment of the thread.}
+        name: {type: string, description: Who signed the comment.}
+        time: {type: string, pattern: '^\d\d-\d\d \d\d:\d\d$', description: 'Day, month and time as the thread has them, for example 29-12 14:05. It has no year.'}
+    ProjectNote:
+      type: object
+      additionalProperties: false
+      required: [note_id, kind, text, active, source, created_at, updated_at]
+      properties:
+        note_id: {$ref: '#/components/schemas/Id'}
+        kind: {$ref: '#/components/schemas/NoteKind'}
+        text: {$ref: '#/components/schemas/NoteText'}
+        active: {type: boolean, description: False while the Owner keeps it from the agents.}
+        source: {anyOf: [{$ref: '#/components/schemas/NoteSource'}, {type: 'null'}], description: Null when the Owner wrote it here.}
+        created_at: {$ref: '#/components/schemas/Timestamp'}
+        updated_at: {$ref: '#/components/schemas/Timestamp'}
+    NewProjectNote:
+      type: object
+      additionalProperties: false
+      required: [kind, text]
+      properties:
+        kind: {$ref: '#/components/schemas/NoteKind'}
+        text: {$ref: '#/components/schemas/NoteText'}
+        source:
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [log_id, thread_id, comment]
+              properties:
+                log_id: {$ref: '#/components/schemas/Id'}
+                thread_id: {type: string, pattern: '^(AGENT|ASK)-[0-9]{3,}$'}
+                comment: {type: integer, minimum: 1}
+            - type: 'null'
+    ChangedProjectNote:
+      type: object
+      additionalProperties: false
+      required: [kind, text, active, updated_at]
+      properties:
+        updated_at: {$ref: '#/components/schemas/Timestamp'}
+        kind: {$ref: '#/components/schemas/NoteKind'}
+        text: {$ref: '#/components/schemas/NoteText'}
+        active: {type: boolean}
+    ProjectNoteList:
+      type: object
+      additionalProperties: false
+      required: [items, max_notes, max_characters]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ProjectNote'}}
+        max_notes: {type: integer}
+        max_characters: {type: integer, description: Per note.}
     ThreadAcceptance:
       type: object
       additionalProperties: false

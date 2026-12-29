@@ -5,6 +5,7 @@ import { idempotencyKey } from "../api/client";
 import type { Preview, ProjectConfig } from "../api/types";
 import { Empty, ErrorNote, Loading, Pill } from "../components/ui";
 import { LeadPanel } from "../components/Lead";
+import { NotesPanel } from "../components/Notes";
 import { PreviewView } from "../components/PreviewView";
 import { ProjectEditor } from "../components/ProjectEditor";
 import { LOCAL_ROOT_RE, ROOT_HELP, emptyConfig, normalizeRoot, projectIdProblem } from "../lib/projectConfig";
@@ -160,6 +161,9 @@ function ProjectDetail({ id }: { id: string }) {
           </div>
         </>
       )}
+
+      <h2 className="h2" id="notes">Notes for agents</h2>
+      <NotesPanel projectId={id} />
 
       <h2 className="h2">Configuration</h2>
       {!editing ? (

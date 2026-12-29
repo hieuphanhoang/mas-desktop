@@ -890,6 +890,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What the Owner wants every agent of this project to know
+         * @description Decisions, constraints and testing instructions, the last changed first.
+         *     Every run of the project gets the active ones beside its request, with date
+         *     and source; the request itself stays as the Owner wrote it. They are kept in
+         *     the MAS database: no project file, configuration or template holds them.
+         */
+        get: operations["listProjectNotes"];
+        put?: never;
+        /**
+         * Write a note, or pin one from a thread
+         * @description For a pinned note, source names a comment of a thread; MAS reads there who
+         *     wrote it and when. 409 too_many_notes at the limit, 404 when the thread or
+         *     the comment does not exist.
+         */
+        post: operations["addProjectNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/notes/{note_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                note_id: components["parameters"]["NoteId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a note or switch it off
+         * @description Counts from the next run on. A session that goes on may still remember the
+         *     old words; every run is told that only the notes it gets count. updated_at
+         *     changes with the text and the kind, so it says how old the words are. Send
+         *     the one that the Owner saw: 409 revision_conflict when the words are others
+         *     by now.
+         */
+        put: operations["changeProjectNote"];
+        post?: never;
+        /**
+         * Remove a note
+         * @description The next run does not get it. The thread that it came from stays as it is.
+         */
+        delete: operations["removeProjectNote"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/agents": {
         parameters: {
             query?: never;
@@ -2272,6 +2334,50 @@ export interface components {
             /** @description Why the chosen lead cannot be used any more. */
             problem: string | null;
         };
+        /** @enum {string} */
+        NoteKind: "decision" | "constraint" | "testing" | "note";
+        NoteText: string;
+        NoteSource: {
+            thread_ref: components["schemas"]["ThreadRef"];
+            /** @description 1 is the first comment of the thread. */
+            comment: number;
+            /** @description Who signed the comment. */
+            name: string;
+            /** @description Day, month and time as the thread has them, for example 29-12 14:05. It has no year. */
+            time: string;
+        };
+        ProjectNote: {
+            note_id: components["schemas"]["Id"];
+            kind: components["schemas"]["NoteKind"];
+            text: components["schemas"]["NoteText"];
+            /** @description False while the Owner keeps it from the agents. */
+            active: boolean;
+            /** @description Null when the Owner wrote it here. */
+            source: components["schemas"]["NoteSource"] | null;
+            created_at: components["schemas"]["Timestamp"];
+            updated_at: components["schemas"]["Timestamp"];
+        };
+        NewProjectNote: {
+            kind: components["schemas"]["NoteKind"];
+            text: components["schemas"]["NoteText"];
+            source?: {
+                log_id: components["schemas"]["Id"];
+                thread_id: string;
+                comment: number;
+            } | null;
+        };
+        ChangedProjectNote: {
+            updated_at: components["schemas"]["Timestamp"];
+            kind: components["schemas"]["NoteKind"];
+            text: components["schemas"]["NoteText"];
+            active: boolean;
+        };
+        ProjectNoteList: {
+            items: components["schemas"]["ProjectNote"][];
+            max_notes: number;
+            /** @description Per note. */
+            max_characters: number;
+        };
         ThreadAcceptance: {
             accepted_at: components["schemas"]["Timestamp"] | null;
             /** @description False when nothing was accepted or somebody wrote in the thread since. */
@@ -3254,6 +3360,7 @@ export interface components {
         LogId: components["schemas"]["Id"];
         ThreadId: string;
         ConnectionId: components["schemas"]["Id"];
+        NoteId: components["schemas"]["Id"];
         TemplateId: components["schemas"]["Id"];
         ChatId: components["schemas"]["Id"];
         MessageId: components["schemas"]["Id"];
@@ -4554,6 +4661,118 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectLead"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All notes and how many and how long they may be. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectNoteList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addProjectNote: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProjectNote"];
+            };
+        };
+        responses: {
+            /** @description The note. It is active. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectNote"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    changeProjectNote: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                note_id: components["parameters"]["NoteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangedProjectNote"];
+            };
+        };
+        responses: {
+            /** @description The changed note. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectNote"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removeProjectNote: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                note_id: components["parameters"]["NoteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        note_id: components["schemas"]["Id"];
+                        /** @constant */
+                        removed: true;
+                    };
                 };
             };
             default: components["responses"]["Error"];

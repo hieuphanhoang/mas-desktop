@@ -22,7 +22,7 @@ from .adapters import HARNESSES, Outcome, Request, installed_adapters, uv_cache
 from .cli_versions import CliVersions
 from .platform.base import ProcessInspector, TerminalBackend, UncertainLaunch
 from .platform.inspector import ExternalSessions, LIVE as LIVE_SESSION
-from . import resume_window
+from . import notes, resume_window
 
 TERMINAL = {"completed", "failed", "cancelled"}
 # The run did not start because of its login. Its queue waits, so the other work is not lost too.
@@ -1150,6 +1150,7 @@ class Runtime:
             guard_policy=record["config"]["guard_policy"],
             input=intent["data"],
             waiting_threads=intent["pending"],
+            project_notes=notes.given(self.store, record),
         )
         if "brief" in intent["data"]:
             raw = read_file(resolve(record["config"], intent["data"]["brief"]))
@@ -1173,6 +1174,7 @@ class Runtime:
             "Report what happened after you act; if an action fails, say so in the thread. "
             "When you report finished work, name the changed files or commits, and paste the end of the test output or name its file; if no test was run, say so. "
             "When you review work of another member, give your verdict on a line of its own: `Verdict: approved` or `Verdict: changes requested`. "
+            + notes.RULE
         )
         if delivery["purpose"] == "notification":
             instructions += "The Owner answered the referenced ASK. This is a notification; no reply in that ASK is required. Read the answer and reorient without inventing work.\n"

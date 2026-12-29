@@ -126,4 +126,61 @@ describe("version 0.2.0", { concurrency: 4 }, () => {
     one.command("close");
     assert.equal(await one.ended(), 0);
   });
+
+  it("a pinned decision is still there after a restart, and a second project with the same team does not have it", async ({ folder, app }) => {
+    let one = await app().start();
+    const first = path.join(folder, "first"), second = path.join(folder, "second");
+    fs.mkdirSync(path.join(second, "src"), { recursive: true });
+    const duo = await team(one, first, undefined, "duo");
+    await startRun(one, { ...duo, agent: "builder" }, "Which database do we use?");
+    const id = (await calls(one, duo.url))[0].thread_ref.thread_id;
+    sign(first, id, "Builder", "We keep SQLite.");
+    await settled(one, duo.url);
+    const { body: { config } } = await one.api("GET", duo.url);
+    assert.equal((await one.api("POST", "/templates", { name: "Lamp team", config })).status, 201);
+    const files = () => fs.readdirSync(first, { recursive: true }).sort().map((f) => [f, fs.statSync(path.join(first, f)).mtimeMs]);
+    const before = files();
+    await visit(one, "Threads");
+    await one.page.getByLabel("Project").selectOption({ value: duo.project });
+    await one.page.getByRole("link", { name: new RegExp(id) }).click();
+    await one.page.getByRole("button", { name: "Pin comment 2 by Builder" }).click();
+    const pin = one.page.getByRole("form", { name: "Pin note" });
+    assert.equal(await pin.getByRole("textbox").inputValue(), "We keep SQLite.");
+    await pin.getByRole("button", { name: "Pin note" }).click();
+    await one.page.getByRole("link", { name: "Pinned as decision" }).waitFor();
+    assert.deepEqual(files(), before); // the note is in the data of MAS only
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+
+    one = await app().start();
+    await visit(one, "Projects");
+    await one.page.getByRole("table").getByRole("link", { name: "first", exact: true }).click();
+    await one.page.getByRole("link", { name: "Write to the lead" }).click();
+    const form = one.page.getByRole("form", { name: "Request to the lead" });
+    const notes = form.getByRole("region", { name: "Project notes that go with it" });
+    await notes.getByText("We keep SQLite.").waitFor();
+    const text = "Add a column.\n\n  Keep *this* spacing.";
+    await form.getByRole("textbox").fill(text);
+    await form.getByRole("button", { name: "Send to Builder" }).click();
+    await form.getByRole("status").getByRole("link").waitFor();
+    const [sent] = await calls(one, duo.url);
+    const written = fs.readFileSync(threadFile(first, sent.thread_ref.thread_id), "utf8").replaceAll("\r\n", "\n");
+    assert.ok(written.includes(text) && !written.includes("SQLite"));
+    await notes.getByRole("link", { name: id }).click();
+    await one.page.locator("#comment-2:focus").getByText("We keep SQLite.").waitFor();
+
+    await visit(one, "Projects");
+    await one.page.getByRole("link", { name: "+ Quick Task" }).click();
+    await one.page.getByLabel("Root folder").fill(second);
+    await one.page.getByRole("button", { name: "Inspect folder" }).click();
+    await one.page.getByRole("group", { name: "Saved teams" }).getByRole("button", { name: /^Lamp team/ }).click();
+    await one.page.getByRole("button", { name: "Register and preview" }).click();
+    await one.page.getByRole("button", { name: "Apply these files" }).click();
+    await one.page.getByText("Files written. No agent has been started.").waitFor();
+    await one.page.getByText("No project notes go with it.").waitFor();
+    assert.equal(await one.page.getByText("SQLite").count(), 0);
+    await settled(one, duo.url);
+    one.command("close");
+    assert.equal(await one.ended(), 0);
+  });
 });

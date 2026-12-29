@@ -80,6 +80,9 @@ export type TemplateDraft = Omit<S["TemplateDraft"], "config"> & { config: Proje
 
 // The lead, and work that needs the Owner (contract 0.11.0)
 export type ProjectLead = S["ProjectLead"];
+export type ProjectNote = S["ProjectNote"];
+export type ProjectNoteList = S["ProjectNoteList"];
+export type NoteKind = S["NoteKind"];
 export type ThreadAcceptance = S["ThreadAcceptance"];
 export type AttentionItem = S["AttentionItem"];
 
