@@ -179,6 +179,9 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .note--ok { border-left-color: var(--ok); }
 .note ul { margin: 4px 0 0; padding-left: 18px; }
 .empty { padding: 24px 0; color: var(--ink-2); }
+.split__side .empty { padding: 4px 0; }
+.panel > .h2:first-child { margin-top: 0; }
+.attention > .form { margin-top: 14px; }
 
 .table { border-collapse: separate; border-spacing: 0; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
 .table th, .table td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }

@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import type { AgentConnection, Capabilities, Connection, VcsDiff, VcsFile, VcsStatus } from "../api/types";
+import type { AgentConnection, AttentionItem, Capabilities, Connection, VcsDiff, VcsFile, VcsStatus } from "../api/types";
 
 export type Handler = (url: URL, init?: RequestInit) => unknown;
 
@@ -102,6 +102,13 @@ export const connections = (...stored: Partial<Connection>[]): { items: Connecti
 };
 
 export const session =() => ({ csrf_token: "csrf-test", expires_at: "2026-10-30T00:00:00Z" });
+
+/** A run of Alpha that ended without a reply in AGENT-001. */
+export const attentionItem = (over: Partial<AttentionItem> = {}): AttentionItem => ({
+  attention_id: "e1", kind: "missing_reply", project_id: "p", project_name: "P", agent_id: "alpha", agent_name: "Alpha",
+  thread_ref: { project_id: "p", log_id: "main", thread_id: "AGENT-001" }, thread_title: "Fix the tests", log_id: null,
+  delivery_id: "d1", run_id: "run-1", reason: "missing_reply", waiting_count: 0, since: "2026-12-24T00:00:00Z", ...over,
+});
 
 export function agentView(id: string, name: string) {
   return {

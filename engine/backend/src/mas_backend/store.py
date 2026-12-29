@@ -199,7 +199,9 @@ class Store:
         page, rest = items[:limit], items[limit:]
         next_cursor = None
         if rest:
-            next_cursor = token()
+            # The same rest keeps its cursor, so a list that is asked for again and again fills no space.
+            next_cursor = digest(encoded([scope, rest]))
+            self.db.execute("DELETE FROM documents WHERE kind='page' AND json_extract(data,'$.expires_at') <= ?", (stamp(),))
             self.put("page", next_cursor, dict(scope=scope, items=rest,
                      expires_at=stamp(utcnow() + timedelta(minutes=15))))
             self.db.commit()

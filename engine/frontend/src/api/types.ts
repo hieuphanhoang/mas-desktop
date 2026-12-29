@@ -74,6 +74,10 @@ export type CreateConnectionRequest = S["CreateConnectionRequest"];
 export type UpdateConnectionRequest = S["UpdateConnectionRequest"];
 export type AgentConnection = S["AgentConnection"];
 
+// The lead, and work that needs the Owner (contract 0.11.0)
+export type ProjectLead = S["ProjectLead"];
+export type AttentionItem = S["AttentionItem"];
+
 export type IndexSection = NonNullable<operations["getLogIndex"]["parameters"]["query"]>["section"];
 
 export type Capabilities = S["Capabilities"];
@@ -83,6 +87,7 @@ export type OpenedSignIn = operations["openSignIn"]["responses"][202]["content"]
 export type AgentList = operations["listAgents"]["responses"][200]["content"]["application/json"];
 export type FileStates = operations["getFileStates"]["responses"][200]["content"]["application/json"];
 export type LogList = operations["listLogs"]["responses"][200]["content"]["application/json"];
+export type AttentionList = operations["listAttention"]["responses"][200]["content"]["application/json"];
 export type Inbox = operations["getInbox"]["responses"][200]["content"]["application/json"];
 export type CallList = operations["listCalls"]["responses"][200]["content"]["application/json"];
 export type Session = operations["getSession"]["responses"][200]["content"]["application/json"];

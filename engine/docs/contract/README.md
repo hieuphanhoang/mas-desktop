@@ -10,6 +10,19 @@ Refusals (409) of revision 0.9.0: `too_many_answers`, `chat_busy`, `connection_m
 `confirmation_needed` and `service_stopping` for chats; `cli_check_pending` (try again soon) and `cli_check_failed` while
 MAS tests a new version of a CLI, or after it failed.
 
+Revision 0.11.0 serves MAS Desktop 0.2.0. All new routes are Owner-only, and everything new is kept in the
+MAS database: nothing is written into a project folder and no project configuration changes, because queued
+work fails with `revision_conflict` after such a change.
+
+*Lead.* `GET` and `PUT /projects/{project_id}/lead`: who gets the Owner's requests. Without a choice it is the
+first member with a log, as before.
+
+*Needs attention.* `GET /attention` lists work that stopped without telling anybody, over all projects: a missing
+reply, a failed run, a run with an unknown result, a paused queue with work behind it, a log that cannot be read
+and a lead that is gone. The entries are worked out from the present state, one for each problem. `POST
+/attention/{attention_id}/dismiss` hides one for as long as its problem lasts. Queued work of an agent that left
+the team now ends as `failed` with `not_found`, also when its queue was paused, because nobody could resume it.
+
 Revision 0.10.1: `GET /session` also returns `database_id`. Project, folder and chat ids are only unique within one
 database, so a page must not use what it remembers from another one.
 

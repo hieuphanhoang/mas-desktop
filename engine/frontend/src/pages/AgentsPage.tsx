@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { idempotencyKey, post } from "../api/client";
 import { keys, useAgentAction, useAgents, useCalls, useCapabilities, useLogIndex, useLogs, useProject, useRecentCalls, useRunOutput, useThread } from "../api/queries";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -65,7 +65,11 @@ export function AgentsPage() {
   const project = useProject(projectId);
   const agents = useAgents(projectId);
   const stream = useProjectEvents(projectId, agents.data?.event_cursor, agents.dataUpdatedAt);
-  const [selected, setSelected] = useState<string | null>(null);
+  // A link can name an agent and one of its runs: /agents/<project>?agent=<id>&run=<id>
+  const [params] = useSearchParams();
+  const linked = params.get("agent");
+  const [selected, setSelected] = useState<string | null>(linked);
+  useEffect(() => { if (linked) setSelected(linked); }, [linked, params]);
   const [level, setLevel] = useState<string>("all");
   const [drawerW, setDrawerW] = useDrawerWidth();
 
@@ -75,6 +79,7 @@ export function AgentsPage() {
     return level === "all" ? items : items.filter((a) => a.config.level_id === level);
   }, [agents.data, level]);
   const selectedAgent = agents.data?.items.find((a) => a.config.id === selected) ?? null;
+  const linkedRun = selected === linked ? params.get("run") : null;
   const all = agents.data?.items ?? [];
   const counts = stateCounts(all);
   const folders = useMemo(() => new Map((project.data?.config.folders ?? []).map((f) => [f.id, f.path])), [project.data]);
@@ -150,7 +155,7 @@ export function AgentsPage() {
         {selectedAgent && projectId && (
           <div className="drawer-wrap">
             <ResizeGrip width={drawerW} onResize={setDrawerW} />
-            <Drawer key={`${projectId}/${selectedAgent.config.id}`} projectId={projectId} a={selectedAgent} onClose={() => setSelected(null)}
+            <Drawer key={`${projectId}/${selectedAgent.config.id}/${linkedRun ?? ""}`} projectId={projectId} a={selectedAgent} run={linkedRun} onClose={() => setSelected(null)}
               workingFolder={project.data?.config.folders.find((f) => f.id === selectedAgent.config.cwd_folder_id)?.path ?? null} />
           </div>
         )}
@@ -356,17 +361,19 @@ function Conversation({ r }: { r: ThreadRef }) {
   );
 }
 
-function Drawer({ projectId, a, onClose, workingFolder }: { projectId: string; a: AgentView; onClose: () => void; workingFolder: string | null }) {
+function Drawer({ projectId, a, run, onClose, workingFolder }: { projectId: string; a: AgentView; run: string | null; onClose: () => void; workingFolder: string | null }) {
   const act = useAgentAction(projectId);
   const calls = useCalls(projectId, a.config.id);
   const team = useAgents(projectId);
   const names = useMemo(() => new Map((team.data?.items ?? []).map((x) => [x.config.id, x.config.name])), [team.data]);
   const logs = useLogs(projectId);
-  const [tab, setTab] = useState<"history" | "call" | "chat" | "output">("history");
+  const [tab, setTab] = useState<"history" | "call" | "chat" | "output">(run ? "output" : "history");
   const [text, setText] = useState("");
   const [threadRef, setThreadRef] = useState<ThreadRef | null>(null);
   const [logId, setLogId] = useState<string>("");
-  const [runId, setRunId] = useState<string | null>(null);
+  const [runId, setRunId] = useState<string | null>(run);
+  const views = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (run) views.current?.scrollIntoView?.(); }, [run]);
   const s = a.status;
   const member = a.config.log_duty === "member";
   const effectiveLog = logId || a.config.log_ids[0] || logs.data?.items[0]?.log_id || "";
@@ -413,7 +420,7 @@ function Drawer({ projectId, a, onClose, workingFolder }: { projectId: string; a
       <SessionPanel projectId={projectId} a={a} workingFolder={workingFolder} />
       <AgentConnection projectId={projectId} a={a} />
       <AgentServers projectId={projectId} a={a} />
-      <div className="tabs" role="group" aria-label="Agent views">
+      <div className="tabs" role="group" aria-label="Agent views" ref={views}>
         {(["history", "call", "chat", "output"] as const).map((t) => <button key={t} className={`tab ${tab === t ? "tab--on" : ""}`} aria-pressed={tab === t} onClick={() => setTab(t)}>{t}</button>)}
       </div>
 

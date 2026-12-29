@@ -778,6 +778,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/lead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Who gets the Owner's requests for this project
+         * @description The Owner's choice. Without one it is the first member in the team order that
+         *     has a log. A chosen lead that left the team or its logs is never replaced by
+         *     somebody else: agent_id is null and problem says why.
+         */
+        get: operations["getProjectLead"];
+        /**
+         * Choose the lead of this project
+         * @description Kept in the MAS database, not in the project's configuration, so work that
+         *     waits in a queue stays valid. null takes the choice back. 422 invalid_lead
+         *     unless the agent is a member that has a log. Send a request with sendMessage
+         *     to the agent that this route names.
+         */
+        put: operations["chooseProjectLead"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/agents": {
         parameters: {
             query?: never;
@@ -1201,6 +1232,53 @@ export interface paths {
         get: operations["getInbox"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Work that stopped and needs the Owner, over all projects
+         * @description One entry per problem, newest first, however often this is asked. MAS works
+         *     the entries out from the present state, so an entry goes away when its problem
+         *     is solved: the thread no longer waits for that agent, newer work for the same
+         *     agent and thread took over, the queue goes on, the log can be read again, or a
+         *     new lead was chosen. Questions of agents stay in /inbox.
+         */
+        get: operations["listAttention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/attention/{attention_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attention_id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hide one entry for as long as its problem lasts
+         * @description Solves nothing. A later problem of the same kind gets a new entry. 404 when
+         *     this entry is gone already or has changed.
+         */
+        post: operations["dismissAttention"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2017,6 +2095,44 @@ export interface components {
                 timestamp: string;
                 subject: string;
             }[];
+        };
+        ProjectLead: {
+            /** @description Null when nobody can get a request. */
+            agent_id: components["schemas"]["Id"] | null;
+            name: string | null;
+            /** @description False while the first member with a log is used. */
+            chosen: boolean;
+            /** @description Why the chosen lead cannot be used any more. */
+            problem: string | null;
+        };
+        AttentionItem: {
+            attention_id: components["schemas"]["Id"];
+            /**
+             * @description missing_reply: the run ended, but its thread still waits for the agent.
+             *     run_failed: the work failed; run_id is null when it never started.
+             *     run_unknown: MAS cannot tell whether the agent still works.
+             *     queue_paused: requests wait behind a paused queue, or a run could not
+             *     start because of its connection. log_unavailable: threads and questions of
+             *     this project may be missing. lead_missing: the chosen lead is gone.
+             * @enum {string}
+             */
+            kind: "missing_reply" | "run_failed" | "run_unknown" | "queue_paused" | "log_unavailable" | "lead_missing";
+            project_id: components["schemas"]["Id"];
+            project_name: string;
+            agent_id: components["schemas"]["Id"] | null;
+            /** @description The agent's ID when it left the team. */
+            agent_name: string | null;
+            thread_ref: components["schemas"]["ThreadRef"] | null;
+            thread_title: string | null;
+            log_id: components["schemas"]["Id"] | null;
+            delivery_id: components["schemas"]["Id"] | null;
+            /** @description The run to look at. */
+            run_id: components["schemas"]["Id"] | null;
+            /** @description As in Delivery, or in words for a log or a lead. */
+            reason: string | null;
+            /** @description Requests that wait behind this problem. */
+            waiting_count: number;
+            since: components["schemas"]["Timestamp"] | null;
         };
         ServiceStatus: {
             /** @enum {string} */
@@ -4106,6 +4222,60 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getProjectLead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The lead, or why there is none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectLead"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    chooseProjectLead: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    agent_id: components["schemas"]["Id"] | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The lead after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectLead"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listAgents: {
         parameters: {
             query?: never;
@@ -4503,6 +4673,62 @@ export interface operations {
                         items: components["schemas"]["ThreadSummary"][];
                         next_cursor: components["schemas"]["NullableCursor"];
                         sources: components["schemas"]["LogView"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAttention: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The unsolved problems that the Owner did not dismiss. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AttentionItem"][];
+                        next_cursor: components["schemas"]["NullableCursor"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    dismissAttention: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                attention_id: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry is hidden. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        attention_id: components["schemas"]["Id"];
+                        /** @constant */
+                        dismissed: true;
                     };
                 };
             };

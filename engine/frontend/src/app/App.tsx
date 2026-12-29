@@ -3,8 +3,8 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { useTheme } from "./theme";
 import { ensureSession, onSessionChange, sessionRefused } from "../api/client";
-import { useInbox } from "../api/queries";
-import type { Inbox } from "../api/types";
+import { useAttention, useInbox } from "../api/queries";
+import type { AttentionList, Inbox } from "../api/types";
 import { ProjectsPage } from "../pages/ProjectsPage";
 import { QuickTaskPage } from "../pages/QuickTaskPage";
 import { AgentsPage } from "../pages/AgentsPage";
@@ -39,31 +39,36 @@ function Clock() {
   return <time className="mono" dateTime={now.toISOString()}>{now.toLocaleTimeString(undefined, { hour12: false })}</time>;
 }
 
-/** The top bar's count of open ASKs. It is only a total when the inbox read every log and its last
- *  page; otherwise it is shown as a lower bound and says why (AGENT-010 #4). */
-export function ownerCount(inbox: Inbox | undefined, failed: boolean): { value: string; label: string; title: string; partial: boolean } {
+/** The top bar's count of open ASKs and of work that needs attention. It is only a total when every log and
+ *  the last page were read; otherwise it is shown as a lower bound and says why (AGENT-010 #4). */
+export function ownerCount(inbox: Inbox | undefined, failed: boolean, attention?: AttentionList, attentionFailed = false): { value: string; label: string; title: string; partial: boolean } {
   if (!inbox) return failed
     ? { value: "?", label: "inbox unavailable", title: "The inbox could not be read", partial: true }
     : { value: "-", label: "for the owner", title: "Reading the inbox", partial: false };
   const n = inbox.items.length;
   const unread = inbox.sources.filter((s) => s.freshness.state !== "current").length;
   const more = inbox.next_cursor != null;
+  const stopped = attention?.items.length ?? 0;
   const why = [
     more && `more than ${n} are waiting; the Inbox lists the first ${n}`,
     unread && `${unread} ${unread === 1 ? "log" : "logs"} could not be read, so questions there are not counted`,
+    attention?.next_cursor != null && `more than ${stopped} need attention`,
+    attentionFailed && "work that needs attention could not be read",
   ].filter(Boolean);
+  const what = `Open ASK threads waiting for you${stopped ? `, and ${stopped} that ${stopped === 1 ? "needs" : "need"} attention` : ""}, all projects`;
   return {
-    value: more || unread ? `${n}+` : String(n),
+    value: why.length ? `${n + stopped}+` : String(n + stopped),
     label: unread ? "for the owner - logs unread" : "for the owner",
-    title: why.length ? `Open ASK threads waiting for you, all projects: ${why.join("; ")}` : "Open ASK threads waiting for you, all projects",
+    title: why.length ? `${what}: ${why.join("; ")}` : what,
     partial: why.length > 0,
   };
 }
 
-/** Sticky top bar: brand, the Owner's open ASKs across all projects, the local clock. */
+/** Sticky top bar: brand, what waits for the Owner across all projects, the local clock. */
 function TopBar() {
   const inbox = useInbox();
-  const c = ownerCount(inbox.data, inbox.isError);
+  const attention = useAttention();
+  const c = ownerCount(inbox.data, inbox.isError, attention.data, attention.isError);
   return (
     <header className="top">
       <div className="top__brand">

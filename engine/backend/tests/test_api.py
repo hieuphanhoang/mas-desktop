@@ -1,4 +1,5 @@
 import copy
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -18,14 +19,19 @@ from mas_backend.config import ConfigValidator
 from conftest import CONTRACT, REPO, mutate, write_log
 
 
-def contract_response(response, path, method="get", status="200"):
+@cache
+def contract():
     base = "https://mas.invalid/"
     spec = yaml.safe_load((CONTRACT / "openapi.yaml").read_text())
-    registry = Registry().with_resources([
+    return base, spec, Registry().with_resources([
         (base + "openapi.yaml", Resource.from_contents(spec, default_specification=DRAFT202012)),
         *[(base + name, Resource.from_contents(json.loads((CONTRACT / name).read_text())))
           for name in ("project.schema.json", "events.schema.json")],
     ])
+
+
+def contract_response(response, path, method="get", status="200"):
+    base, spec, registry = contract()
     result = spec["paths"][path][method]["responses"][status]
     if "$ref" in result:
         result = spec["components"]["responses"][result["$ref"].rsplit("/", 1)[1]]

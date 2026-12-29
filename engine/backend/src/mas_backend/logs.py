@@ -18,6 +18,11 @@ STATUSES = LIVE | {"closed", "withdrawn", "superseded"}
 TYPES = {"STATUS", "QUESTION", "REQUEST", "ANSWER", "DECISION", "BLOCKER", "ACK"}
 
 
+def replies(markdown, name):
+    """How many comments of a thread this agent signed."""
+    return len(re.findall(r"^\*\*\[" + re.escape(name) + r",\s*\d{4},\s*\d{4}\]\*\*", markdown, re.M | re.I))
+
+
 def freshness(state="current", observed=None, reason=None):
     return dict(state=state, observed_at=observed or stamp(), reason=reason)
 
@@ -183,33 +188,43 @@ class Logs:
         self.store.db.commit()
         return value
 
+    def trouble(self, record, log):
+        """Why this log cannot be read now, or None. It opens no thread."""
+        try:
+            if not (self.base(record, log) / "threads").is_dir():
+                return "The folder with its threads is missing."
+            index = dict(folder_id=log["folder_id"], path=log["relative_path"] + "/INDEX.md")
+            return "Its file INDEX.md is missing." if read_file(resolve(record["config"], index)) is None else None
+        except OSError as error:
+            return f"Windows could not read it: {error.strerror or error}" if os.name == "nt" else str(error)
+        except Problem as error:
+            return error.message
+
+    def read_thread(self, record, log_id, thread_id):
+        """The thread as it is on disk now."""
+        log, project = self.config(record, log_id), record["config"]["project"]
+        base = self.base(record, log)
+        directory = base / "threads"
+        if not directory.is_dir():
+            raise OSError("Thread directory unavailable")
+        # glob scans a configured directory, never an untrusted link from markdown.
+        paths = [p for p in directory.glob(thread_id + "-*.md") if p.is_file()]
+        if not paths:
+            raise Problem(404, "not_found", "Unknown thread.")
+        if len(paths) != 1:
+            raise Problem(503, "ambiguous_thread", "Duplicate thread ID filenames.")
+        ref = dict(folder_id=log["folder_id"], path=paths[0].relative_to(base.parent).as_posix())
+        raw = read_file(resolve(record["config"], ref))
+        if raw is None:
+            raise OSError("Thread disappeared")
+        return parse_thread(raw, dict(project_id=project["id"], log_id=log_id, thread_id=thread_id), project["timezone"])
+
     def thread(self, record, log_id, thread_id):
         if not re.fullmatch(THREAD_ID, thread_id):
             raise Problem(422, "validation_error", "Invalid thread ID.")
-        log = self.config(record, log_id)
-        project_id = record["config"]["project"]["id"]
-        key = f"thread:{project_id}:{log_id}:{record['revision']}:{thread_id}"
-
-        def read():
-            base = self.base(record, log)
-            directory = base / "threads"
-            if not directory.is_dir():
-                raise OSError("Thread directory unavailable")
-            # glob scans a configured directory, never an untrusted link from markdown.
-            paths = [p for p in directory.glob(thread_id + "-*.md") if p.is_file()]
-            if not paths:
-                raise Problem(404, "not_found", "Unknown thread.")
-            if len(paths) != 1:
-                raise Problem(503, "ambiguous_thread", "Duplicate thread ID filenames.")
-            ref = dict(folder_id=log["folder_id"], path=paths[0].relative_to(base.parent).as_posix())
-            path = resolve(record["config"], ref)
-            raw = read_file(path)
-            if raw is None:
-                raise OSError("Thread disappeared")
-            return parse_thread(raw, dict(project_id=project_id, log_id=log_id, thread_id=thread_id),
-                                record["config"]["project"]["timezone"])
-
-        return self.cached_read(key, read)
+        self.config(record, log_id)
+        key = f"thread:{record['config']['project']['id']}:{log_id}:{record['revision']}:{thread_id}"
+        return self.cached_read(key, lambda: self.read_thread(record, log_id, thread_id))
 
     def index(self, record, log_id, section):
         log = self.config(record, log_id)

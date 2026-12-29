@@ -4,6 +4,7 @@ import type {
   AgentList,
   AgentStatus,
   AgentView,
+  AttentionList,
   CallList,
   CallRequest,
   Capabilities,
@@ -34,6 +35,7 @@ import type {
   Preview,
   PreviewRequest,
   ProjectConfig,
+  ProjectLead,
   ProjectList,
   ProjectRecord,
   ReplyReceipt,
@@ -69,6 +71,8 @@ export const keys = {
   index: (id: string, log: string, section: IndexSection) => ["index", id, log, section] as const,
   thread: (r: ThreadRef) => ["thread", r.project_id, r.log_id, r.thread_id] as const,
   inbox: ["inbox"] as const,
+  attention: ["attention"] as const,
+  lead: (id: string) => ["lead", id] as const,
   output: (id: string, run: string, offset: string) => ["output", id, run, offset] as const,
   /** Prefix of every Git and file read of one folder: invalidate it to refresh a review. */
   vcs: (id: string, folder: string) => ["vcs", id, folder] as const,
@@ -141,6 +145,24 @@ export const useThread = (r: ThreadRef | undefined) =>
 
 export const useInbox = () =>
   useQuery({ queryKey: keys.inbox, queryFn: async () => (await get<Inbox>("/inbox?limit=100")).data, refetchInterval: 30_000 });
+
+/** Work of all projects that stopped without telling anybody. */
+export const useAttention = () =>
+  useQuery({ queryKey: keys.attention, queryFn: async () => (await get<AttentionList>("/attention?limit=100")).data, refetchInterval: 10_000 });
+
+/** Who gets the Owner's requests in this project. */
+export const useLead = (id: string | undefined) =>
+  useQuery({ queryKey: keys.lead(id ?? ""), enabled: !!id, queryFn: async () => (await get<ProjectLead>(`${p(id!)}/lead`)).data });
+
+const UNDER_WAY: Delivery["state"][] = ["queued", "dispatching", "running"];
+/** One request after it was sent, followed until it ends. */
+export const useDelivery = (id: string, delivery: string | undefined) =>
+  useQuery({
+    queryKey: ["calls", id, "one", delivery ?? ""],
+    enabled: !!delivery,
+    queryFn: async () => (await get<Delivery>(`${p(id)}/calls/${enc(delivery!)}`)).data,
+    refetchInterval: (query) => (query.state.data && !UNDER_WAY.includes(query.state.data.state) ? false : 2000),
+  });
 
 export const useRunOutput = (id: string, run: string | undefined, offset: string) =>
   useQuery({
@@ -308,6 +330,23 @@ export function useSetAgentConnection(projectId: string, agentId: string) {
   });
 }
 
+export function useChooseLead(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { agent_id: string | null; key: string }) => (await put<ProjectLead>(`${p(id)}/lead`, { agent_id: v.agent_id }, { idempotencyKey: v.key })).data,
+    onSuccess: (lead) => { qc.setQueryData(keys.lead(id), lead); void qc.invalidateQueries({ queryKey: keys.attention }); },
+  });
+}
+
+/** Hides an entry for as long as its problem lasts. An entry that is gone already is as good as hidden. */
+export function useDismissAttention() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { id: string; key: string }) => (await post<unknown>(`/attention/${enc(v.id)}/dismiss`, undefined, { idempotencyKey: v.key })).data,
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.attention }),
+  });
+}
+
 export function useReplyAsOwner() {
   const qc = useQueryClient();
   return useMutation({
@@ -356,6 +395,9 @@ export function useUpdateProject(id: string) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.project(id) });
       void qc.invalidateQueries({ queryKey: keys.projects });
+      // Another team can have another lead, or none.
+      void qc.invalidateQueries({ queryKey: keys.lead(id) });
+      void qc.invalidateQueries({ queryKey: keys.attention });
     },
   });
 }
@@ -386,6 +428,7 @@ export function useAgentAction(id: string) {
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: keys.agents(id) });
     void qc.invalidateQueries({ queryKey: ["calls", id] });
+    void qc.invalidateQueries({ queryKey: keys.attention });
   };
   const a = (agent: string, action: string) => `${p(id)}/agents/${enc(agent)}/${action}`;
   return {

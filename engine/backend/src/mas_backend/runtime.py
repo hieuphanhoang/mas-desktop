@@ -15,7 +15,7 @@ from .chats import Chats
 from .common import Problem, digest, stamp, token, utcnow
 from .config import resolve
 from .connections import Connections
-from .logs import ASK_FILE, LIVE, scan_asks
+from .logs import ASK_FILE, LIVE, replies, scan_asks
 from .mcp_servers import McpServers
 from .scaffold import read_file
 from .adapters import HARNESSES, Outcome, Request, installed_adapters, uv_cache
@@ -721,6 +721,7 @@ class Runtime:
                     "Stopping or unknown run prevents resuming the queue.",
                 )
             status["queue_paused"] = False
+            self.store.remove("login_pause", f"{project_id}:{agent_id}")
         else:
             status["queue_paused"] = True
             if status["active_run_id"] and status["state"] != "unknown":
@@ -896,7 +897,16 @@ class Runtime:
             if self.stopping:
                 continue
             cap = min(2, record["config"]["call_policy"]["max_parallel"])
+            team = {a["id"] for a in record["config"]["agents"]}
             for delivery in self.calls(project_id):
+                if delivery["state"] != "queued":
+                    continue
+                if delivery["agent_id"] not in team:
+                    # Nobody can resume the queue of an agent that left the team: its work would wait for ever.
+                    delivery.update(state="failed", reason="not_found")
+                    self.save_delivery(delivery)
+                    self.store.db.commit()
+                    continue
                 global_active = sum(
                     d["state"] in ("dispatching", "running", "uncertain")
                     for d in self.store.documents("delivery")
@@ -909,8 +919,6 @@ class Runtime:
                 )
                 if running >= cap:
                     break
-                if delivery["state"] != "queued":
-                    continue
                 agent_id = delivery["agent_id"]
                 status = self.status(project_id, agent_id)
                 if (
@@ -943,15 +951,7 @@ class Runtime:
                     if delivery["thread_ref"]:
                         document = self.thread(current, agent, delivery["thread_ref"])
                         intent["thread_before"] = document["metadata"]["revision"]
-                        intent["reply_count_before"] = len(
-                            re.findall(
-                                r"^\*\*\["
-                                + re.escape(agent["name"])
-                                + r",\s*\d{4},\s*\d{4}\]\*\*",
-                                document["markdown"],
-                                re.M | re.I,
-                            )
-                        )
+                        intent["reply_count_before"] = replies(document["markdown"], agent["name"])
                         self.store.put(
                             "delivery_input", delivery["delivery_id"], intent
                         )
@@ -968,7 +968,10 @@ class Runtime:
                 except Problem as error:
                     delivery.update(state="failed", reason=reason(error))
                     self.save_delivery(delivery)
+                    self.count_replies(record, delivery)
                     status["queue_paused"] = error.code in LOGIN_PROBLEMS
+                    if status["queue_paused"]:
+                        self.note_login_pause(delivery)
                     self.save_status(project_id, status)
                     self.store.db.commit()
                     continue
@@ -1040,6 +1043,24 @@ class Runtime:
                 )
                 self.tasks[run_id] = task
                 task.add_done_callback(lambda _, rid=run_id: self.tasks.pop(rid, None))
+
+    def count_replies(self, record, delivery):
+        """For work that never started: a later answer in its thread is known from the ones before."""
+        reference = delivery["thread_ref"]
+        name = next((a["name"] for a in record["config"]["agents"] if a["id"] == delivery["agent_id"]), None)
+        if not reference or name is None:
+            return
+        try:
+            thread = self.logs.read_thread(record, reference["log_id"], reference["thread_id"])
+        except (Problem, OSError, UnicodeError):
+            return
+        intent = self.store.get("delivery_input", delivery["delivery_id"])
+        intent["reply_count_before"] = replies(thread["markdown"], name)
+        self.store.put("delivery_input", delivery["delivery_id"], intent)
+
+    def note_login_pause(self, delivery):
+        """This work lost its sign-in and paused the queue. A pause without such a note was the Owner's."""
+        self.store.put("login_pause", f"{delivery['project_id']}:{delivery['agent_id']}", dict(delivery_id=delivery["delivery_id"]))
 
     async def execute(self, delivery_id):
         delivery = self.store.get("delivery", delivery_id)
@@ -1345,6 +1366,8 @@ class Runtime:
         )
         if result.uncertain or (result.reason or "").startswith(LOGIN_PROBLEMS):
             status["queue_paused"] = True
+            if not result.uncertain:
+                self.note_login_pause(delivery)
         self.save_status(project_id, status)
         output = self.store.get("output", run_id)
         output["eof"] = True

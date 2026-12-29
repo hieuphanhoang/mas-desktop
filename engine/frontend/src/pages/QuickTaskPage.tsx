@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, get, idempotencyKey } from "../api/client";
-import { useAgentAction, useApplyProject, useCapabilities, useCreateProject, useInspectFolder, usePreviewProject, useSuggestRoster } from "../api/queries";
+import { useAgentAction, useApplyProject, useCapabilities, useChooseLead, useCreateProject, useInspectFolder, usePreviewProject, useSuggestRoster } from "../api/queries";
 import type { AgentConfig, Capabilities, ExistingRoster, FolderInspection, FolderPreset, Preview, ProjectConfig, ProjectRecord, RosterSuggestion, SuggestRosterRequest } from "../api/types";
 import { CodexNetworkGuard } from "../components/CodexNetworkGuard";
 import { PreviewView } from "../components/PreviewView";
 import { ErrorNote, Pill, Sep } from "../components/ui";
 import { LOCAL_ROOT_RE, ROOT_HELP, hasGlob, hints as computeHints, normalize, normalizeRoot, projectIdProblem, textToPathRefs, withHarness } from "../lib/projectConfig";
-import { draftFromPreset, leadAgent, loadLaunch, needsNewPreview, newLaunch, outcome, saveLaunch, type Launch } from "../lib/quickTask";
+import { canLead, draftFromPreset, leadAgent, loadLaunch, needsNewPreview, newLaunch, outcome, saveLaunch, type Launch } from "../lib/quickTask";
 import { DeliveryState } from "./AgentsPage";
 
 const localTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -24,6 +24,7 @@ export function QuickTaskPage() {
   const [pick, setPick] = useState(0);
   const [draft, setDraft] = useState<ProjectConfig | null>(launch?.config ?? null);
   const [task, setTask] = useState(launch?.task ?? "");
+  const [leadId, setLeadId] = useState(launch?.leadId);
   const create = useCreateProject();
 
   const put = (l: Launch | null) => { current.current = l; saveLaunch(l); setLaunch(l); };
@@ -73,6 +74,7 @@ export function QuickTaskPage() {
 
   const choose = (p: FolderPreset, from: FolderInspection) => {
     setPresetId(p.id);
+    setLeadId(undefined);
     setPick((n) => n + 1);
     // From the current draft: a suggestion arrives long after the click that asked for it.
     setDraft((d) => draftFromPreset(p, d
@@ -80,7 +82,7 @@ export function QuickTaskPage() {
       : { id: from.suggested_id, name: from.suggested_name, timezone: localTimezone() }));
   };
   const presets = [...(inspection?.presets ?? []), ...(suggestion ? [suggestion.preset] : [])];
-  const start = () => { if (draft) { create.reset(); put(newLaunch(normalize(draft), task)); void register(); } };
+  const start = () => { if (draft) { create.reset(); put(newLaunch(normalize(draft), task, leadAgent(draft, leadId)?.id)); void register(); } };
 
   return (
     <section className="quick">
@@ -119,7 +121,7 @@ export function QuickTaskPage() {
       )}
       {draft && (
         <Configure key={pick} draft={draft} setDraft={setDraft} entries={inspection?.top_level_entries ?? []}
-          warnings={inspection?.presets.find((p) => p.id === presetId)?.warnings ?? []} task={task} setTask={setTask} onStart={start} />
+          warnings={inspection?.presets.find((p) => p.id === presetId)?.warnings ?? []} task={task} setTask={setTask} leadId={leadId} setLeadId={setLeadId} onStart={start} />
       )}
     </section>
   );
@@ -275,13 +277,15 @@ function SuggestionView({ s }: { s: RosterSuggestion }) {
 
 // ---- stages 2 and 3: team and first task -----------------------------------------------------
 
-function Configure({ draft, setDraft, entries, warnings, task, setTask, onStart }: {
+function Configure({ draft, setDraft, entries, warnings, task, setTask, leadId, setLeadId, onStart }: {
   draft: ProjectConfig;
   setDraft: (c: ProjectConfig) => void;
   entries: string[];
   warnings: string[];
   task: string;
   setTask: (t: string) => void;
+  leadId: string | undefined;
+  setLeadId: (id: string) => void;
   onStart: () => void;
 }) {
   const caps = useCapabilities();
@@ -299,7 +303,8 @@ function Configure({ draft, setDraft, entries, warnings, task, setTask, onStart 
     !draft.agents.some((a) => a.owns.length) && "No agent owns a path yet. Add at least one, for example src; it does not have to exist.",
   ].filter((x): x is string => !!x);
   const networked = draft.agents.filter((a) => a.harness === "codex" && a.permission_profile === "member");
-  const lead = leadAgent(draft);
+  const lead = leadAgent(draft, leadId);
+  const members = draft.agents.filter(canLead);
   return (
     <>
       {warnings.length > 0 && <ul className="note note--warn small" aria-label="Preset warnings">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
@@ -312,6 +317,11 @@ function Configure({ draft, setDraft, entries, warnings, task, setTask, onStart 
         {draft.agents.map((a) => <AgentCard key={a.id} a={a} free={free} caps={caps.data} onChange={setAgent} />)}
       </div>
       <p className="muted small">Protected from every agent: {draft.guard_policy.protected_paths.map((r) => r.path).join(", ")}.</p>
+      {lead && members.length > 1 && (
+        <label className="field field--inline"><span>Lead: gets your requests</span>
+          <select name="lead" value={lead.id} onChange={(e) => setLeadId(e.target.value)}>{members.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+        </label>
+      )}
 
       <h2 className="h2">3. First task (optional)</h2>
       <label className="field"><span>Message to {lead?.name ?? "the lead agent"}</span>
@@ -401,6 +411,7 @@ function Step({ n, title, state, children }: { n: number; title: string; state: 
 
 /** Steps 2-4. Each key stays the same until the service has given a verdict on that request. */
 function RegisteredSteps({ projectId, launch, update, onRestart }: { projectId: string; launch: Launch; update: (p: Partial<Launch>) => void; onRestart: () => void }) {
+  const chooseLead = useChooseLead(projectId);
   const previewReq = usePreviewProject(projectId);
   const applyReq = useApplyProject(projectId);
   const message = useAgentAction(projectId).message;
@@ -416,6 +427,11 @@ function RegisteredSteps({ projectId, launch, update, onRestart }: { projectId: 
     setPreviewing(true);
     update({ adopt, previewKey: key });
     try {
+      // The Owner saw this name before the start, so another order of the team must not change it later.
+      if (launch.leadId && !launch.leadSaved && launch.config.agents.filter(canLead).length > 1) {
+        await chooseLead.mutateAsync({ agent_id: launch.leadId, key: idempotencyKey() });
+        update({ leadSaved: true });
+      }
       let etag = launch.etag;
       if (!etag) {
         const r = await get<ProjectRecord>(`/projects/${encodeURIComponent(projectId)}`);
@@ -455,7 +471,7 @@ function RegisteredSteps({ projectId, launch, update, onRestart }: { projectId: 
     }
   };
 
-  const lead = leadAgent(launch.config);
+  const lead = leadAgent(launch.config, launch.leadId);
   const send = async () => {
     if (!lead || launch.uncertain || launch.delivery) return;
     setFailure(null);
