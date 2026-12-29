@@ -42,7 +42,7 @@ class Handoff:
             if body_path:
                 body_path.unlink(missing_ok=True)
 
-    def append(self, record, log_id, body, *, thread_id=None, expected=None, target=None):
+    def append(self, record, log_id, body, *, thread_id=None, expected=None, target=None, title="Owner message"):
         project_id = record["config"]["project"]["id"]
         log = self.logs.config(record, log_id)
         base = self.logs.base(record, log)
@@ -75,7 +75,7 @@ class Handoff:
             self.store.db.commit()
             raise Problem(409, "revision_conflict", "Thread changed immediately before append.")
         args = (["reply", thread_id, "--frm", "Owner", "--status", "answered"] if thread_id else
-                ["new", "Owner message", "--frm", "Owner", "--to", target, "--type", "REQUEST"])
+                ["new", title, "--frm", "Owner", "--to", target, "--type", "REQUEST"])
         try:
             result = self.execute(record, log_id, args, body)
             if not thread_id:

@@ -14,7 +14,8 @@ def install_service_routes(app, runtime, owner, body, mutation):
 
     def status():
         return dict(state="stopping" if runtime.stopping else "running",
-                    started_by="desktop" if owner.desktop else "command", answers=runtime.chats.workload(), **runtime.workload())
+                    started_by="desktop" if owner.desktop else "command", answers=runtime.chats.workload(),
+                    next_run=runtime.schedules.next_run(), **runtime.workload())
 
     async def leave_when_idle():
         while tasks := [*runtime.tasks.values(), *runtime.chats.tasks()]:

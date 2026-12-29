@@ -952,6 +952,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Requests that MAS sends to the lead by itself
+         * @description Sent every day or every week at a local time of the project, while MAS runs.
+         *     Each planned time gives at most one request, also after a restart, and at
+         *     most one request of a schedule waits in the queue. A time that passed while
+         *     MAS was closed or the computer slept is never made up for: it is an entry in
+         *     GET /attention, one for each schedule. A local time that a clock change
+         *     leaves out is skipped, one that it brings twice counts once.
+         */
+        get: operations["listSchedules"];
+        put?: never;
+        /**
+         * Save a request with its times
+         * @description It is paused. 409 too_many_schedules at the limit.
+         */
+        post: operations["addSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/schedules/{schedule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                schedule_id: components["parameters"]["ScheduleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the request or its times
+         * @description Pauses it, and takes a request of it that still waits out of the queue. Send
+         *     the updated_at that the Owner saw: 409 revision_conflict when the schedule
+         *     was changed since. A thread that was written stays.
+         */
+        put: operations["changeSchedule"];
+        post?: never;
+        /**
+         * Delete a schedule
+         * @description Takes a request of it that still waits out of the queue.
+         */
+        delete: operations["deleteSchedule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/schedules/{schedule_id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                schedule_id: components["parameters"]["ScheduleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve the setup and send from the next planned time on
+         * @description setup_id is the one that the Owner saw: 409 setup_changed when it is another
+         *     by now. From then on every request of the schedule starts only with this
+         *     setup. After a change of the lead, the team, a model, a connection, the notes
+         *     or the time zone nothing is sent and nothing that waits starts, until the
+         *     Owner enables it again or the setup is as before.
+         */
+        post: operations["enableSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/schedules/{schedule_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                schedule_id: components["parameters"]["ScheduleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send nothing until it is enabled again
+         * @description Takes a request of it that still waits out of the queue.
+         */
+        post: operations["pauseSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{project_id}/schedules/{schedule_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                schedule_id: components["parameters"]["ScheduleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send its request once, now
+         * @description Also for a paused schedule, as a test. It changes no planned time and settles
+         *     a missed one. setup_id as in enableSchedule. 409 already_waiting while a
+         *     request of it waits in the queue, 409 approval_needed after a change of the
+         *     approved setup.
+         */
+        post: operations["runSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/agents": {
         parameters: {
             query?: never;
@@ -2400,6 +2536,102 @@ export interface components {
             /** @description Per note. */
             max_characters: number;
         };
+        /** @description Written into a new thread exactly as it is. */
+        ScheduleText: string;
+        /** @enum {string} */
+        ScheduleRepeats: "daily" | "weekly";
+        /** @description Monday is 1. null exactly when it repeats daily. */
+        ScheduleWeekday: number | null;
+        ScheduleLocalTime: string;
+        NewSchedule: {
+            text: components["schemas"]["ScheduleText"];
+            repeats: components["schemas"]["ScheduleRepeats"];
+            weekday: components["schemas"]["ScheduleWeekday"];
+            local_time: components["schemas"]["ScheduleLocalTime"];
+        };
+        ChangedSchedule: {
+            updated_at: components["schemas"]["Timestamp"];
+            text: components["schemas"]["ScheduleText"];
+            repeats: components["schemas"]["ScheduleRepeats"];
+            weekday: components["schemas"]["ScheduleWeekday"];
+            local_time: components["schemas"]["ScheduleLocalTime"];
+        };
+        Schedule: {
+            schedule_id: components["schemas"]["Id"];
+            project_id: components["schemas"]["Id"];
+            /** @description The start of the text, for lists and for the threads of its requests. */
+            title: string;
+            text: components["schemas"]["ScheduleText"];
+            repeats: components["schemas"]["ScheduleRepeats"];
+            weekday: components["schemas"]["ScheduleWeekday"];
+            local_time: components["schemas"]["ScheduleLocalTime"];
+            /** @description The one of the project, which local_time is in. */
+            time_zone: string;
+            /**
+             * @description changed: enabled, but the setup is no longer the one that the Owner
+             *     approved, so nothing is sent.
+             * @enum {string}
+             */
+            state: "enabled" | "paused" | "changed";
+            /** @description What is no longer as approved. Empty in every other state. */
+            changed: components["schemas"]["SchedulePart"][];
+            /** @description The next planned time. Unless it is enabled, the one that it would have if it were enabled now. */
+            next_run_at: components["schemas"]["Timestamp"];
+            /** @description Stands for the request, its times and everything that a run of it depends on now. */
+            setup_id: components["schemas"]["Id"];
+            last_run: components["schemas"]["ScheduledRun"] | null;
+            created_at: components["schemas"]["Timestamp"];
+            /** @description Of the request and its times. */
+            updated_at: components["schemas"]["Timestamp"];
+        };
+        /** @enum {string} */
+        SchedulePart: "lead" | "team" | "model" | "connection" | "notes" | "time_zone";
+        ScheduledRun: {
+            /** @description null when the Owner started it. */
+            planned_at: components["schemas"]["Timestamp"] | null;
+            /** @description When MAS sent it or found that it could not. */
+            at: components["schemas"]["Timestamp"];
+            /**
+             * @description sent: the request is in the queue or beyond, delivery says how far.
+             *     skipped: the request before it, which delivery names, still waited.
+             *     missed: MAS was closed then, or the computer slept. not_sent: reason says why.
+             * @enum {string}
+             */
+            state: "sent" | "skipped" | "missed" | "not_sent";
+            /** @description As in Delivery. */
+            reason: string | null;
+            /** @description For missed: how many planned times passed. planned_at is the last of them. */
+            missed_count: number;
+            delivery: components["schemas"]["Delivery"] | null;
+        };
+        /** @description What a scheduled request of this project meets if it is sent now. */
+        ScheduleSetup: {
+            /** @description The lead. */
+            agent_id: components["schemas"]["Id"] | null;
+            name: string | null;
+            harness: string | null;
+            model: string | null;
+            effort: string | null;
+            connection: components["schemas"]["ConnectionRef"] | null;
+            /** @description The active ones. They go with the request. */
+            notes: components["schemas"]["ProjectNote"][];
+            /** @description Why nothing can be sent now, as reason in Delivery. */
+            problem: string | null;
+        };
+        ScheduleList: {
+            items: components["schemas"]["Schedule"][];
+            /** @description Of the project. */
+            time_zone: string;
+            setup: components["schemas"]["ScheduleSetup"];
+            max_schedules: number;
+        };
+        NextRun: {
+            project_id: components["schemas"]["Id"];
+            project_name: string;
+            schedule_id: components["schemas"]["Id"];
+            title: string;
+            planned_at: components["schemas"]["Timestamp"];
+        };
         /**
          * @description week is today and the six days before. A day begins at midnight in the time zone of this computer.
          * @default today
@@ -2466,9 +2698,12 @@ export interface components {
              *     queue_paused: requests wait behind a paused queue, or a run could not
              *     start because of its connection. log_unavailable: threads and questions of
              *     this project may be missing. lead_missing: the chosen lead is gone.
+             *     run_missed: a planned time passed without a request; runSchedule sends it
+             *     now. schedule_changed: a schedule sends nothing until the Owner approves
+             *     the changed setup with enableSchedule.
              * @enum {string}
              */
-            kind: "missing_reply" | "run_failed" | "run_unknown" | "queue_paused" | "log_unavailable" | "lead_missing";
+            kind: "missing_reply" | "run_failed" | "run_unknown" | "queue_paused" | "log_unavailable" | "lead_missing" | "run_missed" | "schedule_changed";
             project_id: components["schemas"]["Id"];
             project_name: string;
             agent_id: components["schemas"]["Id"] | null;
@@ -2485,6 +2720,8 @@ export interface components {
             /** @description Requests that wait behind this problem. */
             waiting_count: number;
             since: components["schemas"]["Timestamp"] | null;
+            /** @description The one that run_missed and schedule_changed are about. */
+            schedule: components["schemas"]["Schedule"] | null;
         };
         ServiceStatus: {
             /** @enum {string} */
@@ -2511,6 +2748,8 @@ export interface components {
             }[];
             /** @description Waits for the next start if the engine stops. */
             queued_count: number;
+            /** @description The next planned time of all enabled schedules. It is missed if the engine does not run then. */
+            next_run: components["schemas"]["NextRun"] | null;
             /** @description Terminals the Owner opened from MAS; they stay open. */
             terminals: {
                 project_id: components["schemas"]["Id"];
@@ -2870,7 +3109,7 @@ export interface components {
             weekday?: number;
             local_time?: string;
             /**
-             * @description Ritual execution/scheduling is later. Saving a definition does not schedule it.
+             * @description Reserved and unused: saving a definition does not schedule it. Schedules are in the MAS database, see Schedule in openapi.yaml.
              * @constant
              */
             enabled: false;
@@ -3098,7 +3337,7 @@ export interface components {
                     weekday?: number;
                     local_time?: string;
                     /**
-                     * @description Ritual execution/scheduling is later. Saving a definition does not schedule it.
+                     * @description Reserved and unused: saving a definition does not schedule it. Schedules are in the MAS database, see Schedule in openapi.yaml.
                      * @constant
                      */
                     enabled: false;
@@ -3481,6 +3720,7 @@ export interface components {
         ThreadId: string;
         ConnectionId: components["schemas"]["Id"];
         NoteId: components["schemas"]["Id"];
+        ScheduleId: components["schemas"]["Id"];
         TemplateId: components["schemas"]["Id"];
         ChatId: components["schemas"]["Id"];
         MessageId: components["schemas"]["Id"];
@@ -4893,6 +5133,208 @@ export interface operations {
                         /** @constant */
                         removed: true;
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSchedules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All schedules, and what their requests meet now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addSchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSchedule"];
+            };
+        };
+        responses: {
+            /** @description The schedule, paused. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Schedule"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    changeSchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                schedule_id: components["parameters"]["ScheduleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangedSchedule"];
+            };
+        };
+        responses: {
+            /** @description The schedule, paused. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Schedule"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                schedule_id: components["parameters"]["ScheduleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        schedule_id: components["schemas"]["Id"];
+                        /** @constant */
+                        deleted: true;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    enableSchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                schedule_id: components["parameters"]["ScheduleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    setup_id: components["schemas"]["Id"];
+                };
+            };
+        };
+        responses: {
+            /** @description The enabled schedule. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Schedule"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pauseSchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                schedule_id: components["parameters"]["ScheduleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The paused schedule. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Schedule"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    runSchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+                schedule_id: components["parameters"]["ScheduleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    setup_id: components["schemas"]["Id"];
+                };
+            };
+        };
+        responses: {
+            /** @description The schedule. last_run is this request. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Schedule"];
                 };
             };
             default: components["responses"]["Error"];

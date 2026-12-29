@@ -41,6 +41,13 @@ for eight days.
 models, with the recommended one first. The pages recommend a model from that by rules of their own; there is no request
 for it, and the text of a task is not sent anywhere.
 
+*Schedules.* `/projects/{project_id}/schedules`: requests that MAS sends to the lead by itself, daily or weekly in the time
+zone of the project. Enabling one approves its present setup by `setup_id`: the lead, the team, the models, the connections,
+the notes and the time zone. After a change nothing is sent, and nothing that waits starts, until the Owner approves again.
+Each planned time has a record of its own, stored in one step with its request, because the receipts of
+`Idempotency-Key` end after seven days. `GET /attention` has two new kinds, `run_missed` and `schedule_changed`, with the
+`schedule`, and `GET /service` names the `next_run`. `Ritual` in the project configuration stays reserved and unused.
+
 *Acceptance.* `GET` and `PUT .../threads/{thread_id}/acceptance`: the Owner's own decision about a result, apart
 from everything that agents write. It covers the comments that were there; a later comment makes it outdated.
 
