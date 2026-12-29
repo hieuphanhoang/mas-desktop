@@ -326,10 +326,17 @@ export function useOpenFolder() {
   });
 }
 
+/** Another lead, team, connection or note changes what a scheduled request would meet, and can stop it until the Owner looks. */
+function useSetupChanged() {
+  const qc = useQueryClient();
+  return () => { for (const queryKey of [["schedules"], keys.attention]) void qc.invalidateQueries({ queryKey }); };
+}
+
 /** What the pages show about connections after one changed: names, users and states. */
 function useConnectionsChanged() {
-  const qc = useQueryClient();
+  const qc = useQueryClient(), setupChanged = useSetupChanged();
   return (id?: string) => {
+    setupChanged();
     void qc.invalidateQueries({ queryKey: keys.connections });
     void qc.invalidateQueries({ queryKey: ["agents"] });
     if (id) void qc.invalidateQueries({ queryKey: keys.connectionStatus(id) });
@@ -379,10 +386,10 @@ export function useSetAgentConnection(projectId: string, agentId: string) {
 }
 
 export function useChooseLead(id: string) {
-  const qc = useQueryClient();
+  const qc = useQueryClient(), setupChanged = useSetupChanged();
   return useMutation({
     mutationFn: async (v: { agent_id: string | null; key: string }) => (await put<ProjectLead>(`${p(id)}/lead`, { agent_id: v.agent_id }, { idempotencyKey: v.key })).data,
-    onSuccess: (lead) => { qc.setQueryData(keys.lead(id), lead); void qc.invalidateQueries({ queryKey: keys.attention }); },
+    onSuccess: (lead) => { qc.setQueryData(keys.lead(id), lead); setupChanged(); },
   });
 }
 
@@ -402,8 +409,8 @@ function useOnce() {
 
 /** Writes, changes and removes notes of a project. They count from the next run on. */
 export function useNoteActions(id: string) {
-  const qc = useQueryClient();
-  const onSettled = () => qc.invalidateQueries({ queryKey: keys.notes(id) });
+  const qc = useQueryClient(), setupChanged = useSetupChanged();
+  const onSettled = () => { setupChanged(); return qc.invalidateQueries({ queryKey: keys.notes(id) }); };
   const one = (note: string) => `${p(id)}/notes/${enc(note)}`;
   const { key: once, ...verdict } = useOnce();
   return {
@@ -515,7 +522,7 @@ export function useCreateProject() {
 }
 
 export function useUpdateProject(id: string) {
-  const qc = useQueryClient();
+  const qc = useQueryClient(), setupChanged = useSetupChanged();
   return useMutation({
     mutationFn: async (v: { config: ProjectConfig; etag: string; key: string }) =>
       (await put<ProjectRecord>(p(id), v.config, { ifMatch: v.etag, idempotencyKey: v.key })).data,
@@ -524,7 +531,7 @@ export function useUpdateProject(id: string) {
       void qc.invalidateQueries({ queryKey: keys.projects });
       // Another team can have another lead, or none.
       void qc.invalidateQueries({ queryKey: keys.lead(id) });
-      void qc.invalidateQueries({ queryKey: keys.attention });
+      setupChanged();
     },
   });
 }
@@ -539,13 +546,14 @@ export function usePreviewProject(id: string) {
 }
 
 export function useApplyProject(id: string) {
-  const qc = useQueryClient();
+  const qc = useQueryClient(), setupChanged = useSetupChanged();
   return useMutation({
     mutationFn: async (v: { previewId: string; etag: string; key: string }) =>
       (await post<ProjectRecord>(`${p(id)}/apply`, { preview_id: v.previewId }, { ifMatch: v.etag, idempotencyKey: v.key })).data,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.project(id) });
       void qc.invalidateQueries({ queryKey: keys.projects });
+      setupChanged();
     },
   });
 }

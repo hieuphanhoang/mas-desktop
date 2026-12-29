@@ -33,8 +33,8 @@ export function attentionText(e: AttentionItem): string {
     case "lead_missing": return why ?? "Choose who gets your requests.";
     case "run_missed": {
       const { title, time_zone: zone, last_run: run, next_run_at: next } = e.schedule!;
-      const passed = run && run.missed_count > 1 ? ` It is the last of ${run.missed_count} times that passed.` : "";
-      return `"${title}" was planned for ${when(e.since!, zone)}. ${why ?? "MAS was closed then, or the computer slept."} Nothing was sent, so no quota was used.${passed} Run it now, or leave it until the next time: ${when(next, zone)}.`;
+      const passed = run && run.missed_count > 1 ? ` That is the last of ${run.missed_count} times that passed.` : "";
+      return `"${title}" was planned for ${when(e.since!, zone)}.${passed} ${why ?? "MAS was closed then, or the computer slept."} Nothing was sent, so no quota was used. Run it now, or leave it until the next time: ${when(next, zone)}.`;
     }
     case "schedule_changed": return `MAS does not send "${e.schedule!.title}" any more, because ${changedParts(e.schedule!.changed)} changed since you enabled it. Check it and enable it again, or pause it.`;
   }

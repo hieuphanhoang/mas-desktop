@@ -131,12 +131,36 @@ test("a schedule whose setup changed says what changed, and offers no run before
   expect(item.queryByRole("button", { name: "Run now" })).toBeNull();
   fireEvent.click(item.getByRole("button", { name: "Check and enable" }));
   expect(item.queryByRole("button", { name: "Run once now" })).toBeNull();
+  expect(item.getByText("The request that waits goes on as soon as you enable it.")).toBeInTheDocument();
   fireEvent.click(item.getByRole("button", { name: "Enable" }));
   expect(await item.findByText("enabled")).toBeInTheDocument();
   expect(item.getByRole("button", { name: "Run now" })).toBeDisabled();
   fireEvent.click(item.getByRole("button", { name: "Pause" }));
   expect(await item.findByText("paused")).toBeInTheDocument();
   expect(sent(`POST ${BASE}/s1/pause`)).toEqual([undefined]);
+});
+
+test("a request that waits for the former lead is not sent to the new one", async () => {
+  const waiting = { planned_at: "2026-12-28T02:00:00Z", at: "2026-12-28T02:00:01Z", state: "sent" as const, reason: null, missed_count: 0, delivery: delivery({ agent_id: "beta" }) };
+  open("/projects/p", [schedule({ state: "changed", changed: ["lead"], last_run: waiting })]);
+  const item = await card();
+  fireEvent.click(item.getByRole("button", { name: "Check and enable" }));
+  expect(item.getByText(/was for another lead\. It is taken back/)).toBeInTheDocument();
+});
+
+test("a new note is seen at once by the schedule on the same page", async () => {
+  const { state } = open("/projects/p", [schedule({ state: "enabled" })], {
+    "POST /api/v1/projects/p/notes": () => {
+      state.items = [schedule({ state: "changed", changed: ["notes"] })];
+      return reply(201, { note_id: "n2", kind: "note", text: "Be brief.", active: true, source: null, created_at: NEXT, updated_at: NEXT });
+    },
+  });
+  await card();
+  fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
+  const form = within(screen.getByRole("form", { name: "Add note" }));
+  fireEvent.change(form.getByRole("textbox"), { target: { value: "Be brief." } });
+  fireEvent.click(form.getByRole("button", { name: "Add note" }));
+  expect(await screen.findByText(/because the notes changed since you enabled it/)).toBeInTheDocument();
 });
 
 test("what cannot run now cannot be enabled, and the reason is there", async () => {
@@ -200,7 +224,7 @@ test("a missed run is one entry, and the owner decides whether it runs", async (
   });
   fireEvent.click(await screen.findByRole("button", { name: /A scheduled request was missed/ }));
   const pane = within(screen.getByRole("article", { name: "A scheduled request was missed" }));
-  expect(pane.getByText(/"Review the last changes\." was planned for .+ MAS was closed then, or the computer slept\. Nothing was sent, so no quota was used\. It is the last of 3 times/)).toBeInTheDocument();
+  expect(pane.getByText(/"Review the last changes\." was planned for .+ That is the last of 3 times that passed\. MAS was closed then, or the computer slept\. Nothing was sent, so no quota was used\./)).toBeInTheDocument();
   expect(pane.getByRole("link", { name: "Open the schedule" })).toHaveAttribute("href", "/projects/p#schedules");
   expect(sent(`POST ${BASE}/s1/run`)).toHaveLength(0);
   fireEvent.click(pane.getByRole("button", { name: "Run it now" }));

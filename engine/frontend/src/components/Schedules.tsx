@@ -1,7 +1,7 @@
 // Requests that MAS sends to the lead by itself: the list on the page of a project, and the check before one is enabled.
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useDelivery, useScheduleActions, useSchedules } from "../api/queries";
+import { useDelivery, useProject, useScheduleActions, useSchedules } from "../api/queries";
 import type { Schedule, ScheduleSetup } from "../api/types";
 import { useAnchor } from "../lib/anchor";
 import { connectionName } from "../lib/connections";
@@ -71,6 +71,8 @@ function Check({ s, setup, busy, error, onEnable, onRun, onClose }: {
   s: Schedule; setup: ScheduleSetup; busy: boolean; error: unknown; onEnable: () => void; onRun: () => void; onClose: () => void;
 }) {
   const c = setup.connection;
+  const team = useProject(s.project_id).data?.config.agents.length ?? 0;
+  const held = s.state === "changed" && waits(s);
   return (
     <section className="panel form" aria-label="Check before you enable it">
       <dl className="facts">
@@ -80,7 +82,11 @@ function Check({ s, setup, busy, error, onEnable, onRun, onClose }: {
         {c && <><dt>Connection</dt><dd>{connectionName(c)}. {c.kind === "api_key" ? "It is no subscription: its provider can bill every run." : "Every run uses its quota."}</dd></>}
       </dl>
       <NotesThatGo projectId={s.project_id} notes={setup.notes} />
-      <div className="muted small">If the lead, the team, a model, a connection, the notes or the time zone changes later, MAS sends nothing until you check it again.</div>
+      <div className="muted small">
+        {team > 1 && "If the lead calls other members, they use their own models and connections. "}
+        If the lead, the team, a model, a connection, the notes or the time zone changes later, MAS sends nothing until you check it again.
+      </div>
+      {held && <div className="note small">{s.last_run!.delivery!.agent_id === setup.agent_id ? "The request that waits goes on as soon as you enable it." : "The request that waits was for another lead. It is taken back when you enable this."}</div>}
       {setup.problem && <div className="note note--warn small">It cannot run now. {reasonText(setup.problem)}</div>}
       {!s.last_run && !setup.problem && <div className="note small">It has not run yet. You can run it once first, to see whether the answer is what you want.</div>}
       <ErrorNote error={error} />
@@ -144,7 +150,7 @@ function ScheduleItem({ s, setup }: { s: Schedule; setup: ScheduleSetup }) {
         <div className="row small">
           {s.state !== "enabled" && <Button type="button" variant="primary" disabled={busy} onClick={() => show("check")}>Check and enable</Button>}
           {s.state === "enabled" && <Button type="button" disabled={busy || waits(s)} title={waits(s) ? "The request before it still waits" : undefined} onClick={() => run.mutate(s)}>Run now</Button>}
-          {s.state !== "paused" && <Button type="button" disabled={busy} onClick={() => pause.mutate(s)}>Pause</Button>}
+          {s.state !== "paused" && <Button type="button" disabled={busy} title={waits(s) ? "Its request that waits is taken back" : undefined} onClick={() => pause.mutate(s)}>Pause</Button>}
           <button type="button" className="linklike" onClick={() => { change.reset(); show(null); setEditing(s); }}>Edit</button>
           <button type="button" className="linklike" onClick={() => show("delete")}>Delete</button>
         </div>
