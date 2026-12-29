@@ -75,7 +75,7 @@ class Attention:
                     yield problem("log_unavailable", [key("log", project_id, log["id"])], log_id=log["id"], reason=trouble)
 
         lost = self.lost(record, names, deliveries)
-        for agent_id in dict.fromkeys([*names, *(d["agent_id"] for d in deliveries if d["state"] == "queued")]):
+        for agent_id in names:
             status = self.store.get("agent_status", f"{project_id}:{agent_id}") or dict(state="offline", queue_paused=False)
             waiting = [d for d in deliveries if d["agent_id"] == agent_id and d["state"] == "queued"]
             # New work behind the same stop is news, also for an Owner who dismissed the entry.
@@ -86,16 +86,18 @@ class Attention:
                               agent_id=agent_id, work=run, reason=run["reason"] if run else status["reason"], waiting=waiting,
                               since=run["updated_at"] if run else status["observed_at"])
             elif status["queue_paused"]:
-                stuck = [(d, title) for d, title in lost if d["agent_id"] == agent_id and after_login(d)]
-                if stuck:
-                    lost = [pair for pair in lost if pair not in stuck]
-                    run, title = stuck[-1]
-                    yield problem("queue_paused", [key("paused", project_id, agent_id, run["delivery_id"], newest),
-                                                   *(key("work", d["delivery_id"]) for d, _ in stuck)],
-                                  agent_id=agent_id, work=run, title=title, reason=run["reason"], waiting=waiting, since=run["updated_at"])
-                elif waiting:
-                    yield problem("queue_paused", [key("paused", project_id, agent_id, None, newest)], agent_id=agent_id,
-                                  waiting=waiting, since=waiting[0]["created_at"])
+                # The work whose sign-in problem paused this queue, or None when the Owner paused it.
+                noted = self.store.get("login_pause", f"{project_id}:{agent_id}")
+                cause = noted and next((d for d in deliveries if d["delivery_id"] == noted["delivery_id"]), None)
+                stuck = [(d, title) for d, title in lost if cause and d["agent_id"] == agent_id and after_login(d)]
+                if not stuck and not waiting:
+                    continue
+                lost = [pair for pair in lost if pair not in stuck]
+                work, title = stuck[-1] if stuck else (None, None)
+                yield problem("queue_paused", [key("paused", project_id, agent_id, cause and cause["delivery_id"], newest),
+                                               *(key("work", d["delivery_id"]) for d, _ in stuck)],
+                              agent_id=agent_id, work=work, title=title, reason=cause and cause["reason"], waiting=waiting,
+                              since=cause["updated_at"] if cause else waiting[0]["created_at"])
         for work, title in lost:
             yield problem("missing_reply" if work["reason"] == "missing_reply" else "run_failed", [key("work", work["delivery_id"])],
                           agent_id=work["agent_id"], work=work, title=title, reason=work["reason"], since=work["updated_at"])
@@ -104,6 +106,8 @@ class Attention:
         """Failed work that nobody took over, oldest first, with the title of its thread."""
         latest = {}
         for delivery in deliveries:
+            if delivery["state"] == "cancelled":
+                continue  # it took nothing over
             thread = delivery["thread_ref"]
             brief = None if thread else (self.store.get("delivery_input", delivery["delivery_id"]) or {}).get("data", {}).get("brief")
             latest[delivery["agent_id"], encoded(thread or brief)] = delivery
@@ -133,7 +137,7 @@ class Attention:
         if name is None:
             return True, about["title"]
         before = (self.store.get("delivery_input", delivery["delivery_id"]) or {}).get("reply_count_before")
-        if before is None:  # never started
+        if before is None:  # it failed before its start in a version that did not count then
             parties = [part.strip().casefold() for part in f"{about['from_name']},{about['to_name']}".split(",")]
             owes = [part.strip().casefold() for part in (about["owes_reply"] or "").split(",")]
             return name.casefold() in owes or name.casefold() not in parties, about["title"]

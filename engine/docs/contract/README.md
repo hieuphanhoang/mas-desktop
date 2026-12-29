@@ -20,7 +20,8 @@ first member with a log, as before.
 *Needs attention.* `GET /attention` lists work that stopped without telling anybody, over all projects: a missing
 reply, a failed run, a run with an unknown result, a paused queue with work behind it, a log that cannot be read
 and a lead that is gone. The entries are worked out from the present state, one for each problem. `POST
-/attention/{attention_id}/dismiss` hides one for as long as its problem lasts.
+/attention/{attention_id}/dismiss` hides one for as long as its problem lasts. Queued work of an agent that left
+the team now ends as `failed` with `not_found`, also when its queue was paused, because nobody could resume it.
 
 Revision 0.10.1: `GET /session` also returns `database_id`. Project, folder and chat ids are only unique within one
 database, so a page must not use what it remembers from another one.

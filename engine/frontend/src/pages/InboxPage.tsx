@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { ApiError, idempotencyKey } from "../api/client";
 import { keys, useAgents, useAttention, useInbox, useProject, useReplyAsOwner, useThread, useVcsStatus } from "../api/queries";
 import { threadKey, type AttentionItem, type ReviewSnapshot, type ThreadRef, type ThreadSummary } from "../api/types";
+import { sameProblem } from "../lib/attention";
 import { shortSha } from "../lib/diff";
 import { Markdown, splitFolderPath } from "../lib/markdown";
 import { wakeBlock, wakeTargets } from "../lib/wake";
@@ -16,10 +17,6 @@ import { Button, Empty, ErrorNote, FreshnessNote, Loading, Sep, StatusPill, fmtT
 /** What the right side shows: a question, an entry that needs attention, or a new request to a lead. */
 type Open = { ask: ThreadRef } | { entry: AttentionItem } | { request: string | undefined };
 
-/** The entry as it is now. New work behind the same stop makes it another entry, but not another problem. */
-const now = (items: AttentionItem[], was: AttentionItem) => items.find((e) => e.attention_id === was.attention_id)
-  ?? items.find((e) => (e.kind === "queue_paused" || e.kind === "run_unknown") && e.kind === was.kind && e.project_id === was.project_id && e.agent_id === was.agent_id);
-
 export function InboxPage() {
   const q = useInbox();
   const attention = useAttention();
@@ -28,7 +25,7 @@ export function InboxPage() {
   const [open, setOpen] = useState<Open | null>(() => (params.get("to") ? { request: params.get("to")! } : null));
   const [listOpen, setListOpen] = useState(true);
   const selected = open && "ask" in open ? open.ask : null;
-  const entry = open && "entry" in open ? now(attention.data?.items ?? [], open.entry) : undefined;
+  const entry = open && "entry" in open ? sameProblem(attention.data?.items ?? [], open.entry) : undefined;
   return (
     <section className={`split ${listOpen ? "split--inbox" : "split--solo"}`}>
       {listOpen && <aside className="split__side">
@@ -66,7 +63,7 @@ export function InboxPage() {
           <ul className="list" aria-label="Needs attention">
             {attention.data.items.map((e) => (
               <li key={e.attention_id} className={`list__item ${entry === e ? "list__item--on" : ""}`}>
-                <button className="linklike" onClick={() => setOpen({ entry: e })}><AttentionRow e={e} /></button>
+                <button className="linklike" onClick={() => entry !== e && setOpen({ entry: e })}><AttentionRow e={e} /></button>
               </li>
             ))}
           </ul>
@@ -77,9 +74,8 @@ export function InboxPage() {
         <div><Button aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>{listOpen ? "Hide inbox list" : "Show inbox list"}</Button></div>
         {/* key = full thread identity: a draft, snapshot or wake choice must never carry over to another ASK (AGENT-005 #1) */}
         {selected ? <AnswerPane key={threadKey(selected)} r={selected} summary={q.data?.items.find((t) => sameRef(t.thread_ref, selected))} />
-          : entry ? <AttentionPane key={entry.attention_id} e={entry} onDismissed={() => setOpen(null)} />
+          : open && "entry" in open ? <AttentionPane key={open.entry.attention_id} opened={open.entry} now={entry} onDismissed={() => setOpen(null)} />
           : open && "request" in open ? <NewRequest projectId={open.request} onProject={(id) => setOpen({ request: id })} />
-          : open && "entry" in open && attention.data ? <Empty>This problem is solved.</Empty>
           : <Empty>Select a question to answer it. Your words are written verbatim into the thread as the Owner.</Empty>}
       </div>
     </section>

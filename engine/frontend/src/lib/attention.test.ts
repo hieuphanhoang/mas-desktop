@@ -1,4 +1,4 @@
-import { agentLink, attentionText, attentionTitle } from "./attention";
+import { agentLink, attentionText, attentionTitle, sameProblem } from "./attention";
 import { attentionItem } from "../test/mockApi";
 
 test("each kind says what happened and what it means, in words", () => {
@@ -15,6 +15,24 @@ test("each kind says what happened and what it means, in words", () => {
   expect(say({ kind: "log_unavailable", log_id: "main", reason: "Its file INDEX.md is missing." }))
     .toEqual(["The log main cannot be read", "Its file INDEX.md is missing. Threads and questions of this project may be missing or old."]);
   expect(say({ kind: "lead_missing", reason: "Alpha is no longer in this team. Choose a new lead." })[1]).toBe("Alpha is no longer in this team. Choose a new lead.");
+});
+
+test("a problem is found again under another ID, and never taken for another one", () => {
+  const thread = (id: string) => ({ project_id: "p", log_id: "main", thread_id: id });
+  const was = attentionItem();
+  const again = attentionItem({ attention_id: "e2", delivery_id: "d2", kind: "run_failed" });
+  const other = attentionItem({ attention_id: "e3", delivery_id: "d3", thread_ref: thread("AGENT-002") });
+  expect(sameProblem([other, again, was], was)).toBe(was);
+  expect(sameProblem([other, again], was)).toBe(again);
+  expect(sameProblem([other], was)).toBeUndefined();
+  expect(sameProblem([{ ...again, agent_id: "beta" }, { ...again, project_id: "q" }], was)).toBeUndefined();
+  const paused = attentionItem({ kind: "queue_paused", thread_ref: null, delivery_id: null, run_id: null });
+  expect(sameProblem([other, { ...paused, attention_id: "e4" }], paused)?.attention_id).toBe("e4");
+  expect(sameProblem([other], paused)).toBeUndefined();
+  // Resumed after a sign-in problem: what is left is the request that was lost.
+  expect(sameProblem([other, again], { ...paused, attention_id: "e5", delivery_id: "d2" })).toBe(again);
+  const log = attentionItem({ kind: "log_unavailable", agent_id: null, thread_ref: null, delivery_id: null });
+  expect(sameProblem([{ ...log, attention_id: "e6" }], log)).toBeUndefined();
 });
 
 test("the links lead to the agent, and to its run when there is one", () => {

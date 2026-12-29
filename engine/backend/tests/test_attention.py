@@ -133,6 +133,47 @@ def test_a_member_outside_the_thread_counts_too(live):  # noqa: F811
     assert attention(client) == []
 
 
+def test_a_cancelled_retry_takes_nothing_over(live):  # noqa: F811
+    client, app, _ = live
+    first = ended(client, call(client))
+    app.state.runtime.delay = 0.25
+    mutate(client, "POST", A + "/stop")
+    for running_first in (False, True):
+        retry = call(client)
+        if running_first:
+            mutate(client, "POST", A + "/resume-queue")
+            running(client, retry)
+        mutate(client, "POST", f"{P}/calls/{retry['delivery_id']}/cancel")
+        ended(client, retry, "cancelled")
+        assert [e["delivery_id"] for e in attention(client)] == [first["delivery_id"]]
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_a_message_that_was_never_sent_waits_although_the_agent_spoke_last(live, busy):  # noqa: F811
+    """The Owner is no party of this thread, so its header does not show that a message of theirs waits."""
+    client, app, config = live
+    app.state.runtime.delay = 0.25
+    sign(config, "AGENT-001", "Codex")
+    if busy:
+        running(client, call(client))
+    else:
+        mutate(client, "POST", A + "/stop")
+    lost = mutate(client, "POST", A + "/message", {"text": "One more thing.", "thread_ref": REF}).json()
+    assert lost["thread_ref"] == REF
+    if busy:
+        sign(config, "AGENT-001", "Codex", "An answer to the call before.")
+    record = client.get("/api/v1" + P).json()
+    changed = copy.deepcopy(config)
+    changed["project"]["name"] = "Renamed"
+    app.state.store.save_project(dict(record, config=changed, revision="changed", applied_revision="changed"))
+    app.state.store.db.commit()
+    mutate(client, "POST", A + "/resume-queue")
+    assert ended(client, lost)["reason"] == "revision_conflict"
+    assert [(e["kind"], e["delivery_id"], e["run_id"]) for e in attention(client)] == [("run_failed", lost["delivery_id"], None)]
+    sign(config, "AGENT-001", "Codex", "This answers it.")
+    assert attention(client) == []
+
+
 def test_cancelled_work_is_no_problem(live):  # noqa: F811
     client, app, _ = live
     app.state.runtime.delay = 0.25
@@ -170,19 +211,58 @@ def test_a_sign_in_problem_is_one_entry_and_the_lost_request_stays_visible(live,
     assert kinds == {lost["delivery_id"]: ("run_failed", True), waiting["delivery_id"]: ("missing_reply", False)}
 
 
-def test_dismissing_a_paused_queue_covers_its_lost_request_but_not_new_work(live, monkeypatch):  # noqa: F811
-    client, app, config = live
-    runtime, store = app.state.runtime, app.state.store
+def lose_sign_in(client, app, monkeypatch, more=()):
+    """Codex loses its sign-in while a call waits, and more messages behind it. Returns the lost call, the others and
+    the function that signs in again."""
+    runtime, broken = app.state.runtime, [True]
     mutate(client, "POST", A + "/stop")
     lost = call(client)
-    lost.update(state="failed", reason="sign_in_needed: Sign in to Codex.")
-    store.put("delivery", lost["delivery_id"], lost)
-    store.db.commit()
+    others = [mutate(client, "POST", A + "/message", {"text": text, "log_id": "main"}).json() for text in more]
+    known = runtime.connections.agent
+    monkeypatch.setattr(runtime.connections, "agent", lambda project_id, agent: dict(
+        known(project_id, agent) or {}, problem="Sign in again." if broken and agent["id"] == "codex" else None))
+    status = runtime.status("mas-self", "codex")  # it was resumed just before the sign-in was lost
+    status["queue_paused"] = False
+    runtime.save_status("mas-self", status)
+    runtime.store.db.commit()
+    return ended(client, lost), others, broken.clear
+
+
+def test_a_pause_by_the_owner_does_not_bring_back_an_old_sign_in_problem(live, monkeypatch):  # noqa: F811
+    client, app, config = live
+    write_log(config, [("AGENT-001", "open", "Fable", "Codex", "Codex"), ("AGENT-002", "open", "Fable", "Codex", "Codex")])
+    lost, _, signed_in = lose_sign_in(client, app, monkeypatch)
+    signed_in()
+    mutate(client, "POST", A + "/resume-queue")
+    entry, = attention(client)
+    assert (entry["kind"], entry["delivery_id"]) == ("run_failed", lost["delivery_id"])
+    dismiss(client, entry)
+    mutate(client, "POST", A + "/stop")
+    assert attention(client) == []
+    call(client, dict(REF, thread_id="AGENT-002"))
+    entry, = attention(client)
+    assert (entry["kind"], entry["reason"], entry["delivery_id"], entry["waiting_count"]) == ("queue_paused", None, None, 1)
+
+
+def test_the_queue_still_says_why_it_is_paused_after_the_lost_request_was_answered(live, monkeypatch):  # noqa: F811
+    client, app, config = live
+    lost, (waiting,), _ = lose_sign_in(client, app, monkeypatch, ["Second"])
+    sign(config, "AGENT-001", "Codex", "Answered in its own window.")
+    entry, = attention(client)
+    assert (entry["kind"], entry["reason"], entry["delivery_id"], entry["waiting_count"]) == ("queue_paused", lost["reason"], None, 1)
+    mutate(client, "POST", f"{P}/calls/{waiting['delivery_id']}/cancel")
+    assert attention(client) == []
+
+
+def test_dismissing_a_paused_queue_covers_its_lost_request_but_not_new_work(live, monkeypatch):  # noqa: F811
+    client, app, config = live
+    lost, _, signed_in = lose_sign_in(client, app, monkeypatch)
     entry, = attention(client)
     assert (entry["kind"], entry["waiting_count"]) == ("queue_paused", 0)
     dismiss(client, entry)
     assert attention(client) == []
 
+    signed_in()
     new = mutate(client, "POST", A + "/message", {"text": "New", "log_id": "main"}).json()
     entry, = attention(client)
     assert (entry["kind"], entry["waiting_count"], entry["delivery_id"]) == ("queue_paused", 1, lost["delivery_id"])
@@ -261,6 +341,35 @@ def test_a_lead_that_left_the_team_is_asked_for_again(live):  # noqa: F811
     assert (entry["kind"], entry["reason"], entry["agent_id"]) == ("lead_missing", lead["problem"], None)
     assert mutate(client, "PUT", LEAD, {"agent_id": "fable"}).json()["name"] == "Fable"
     assert attention(client) == []
+
+
+def test_waiting_work_of_a_removed_agent_ends_and_is_shown(live):  # noqa: F811
+    """Nobody could resume its queue any more."""
+    client, _, config = live
+    mutate(client, "POST", A + "/stop")
+    work = call(client)
+    before = client.get("/api/v1" + P).json()["revision"]
+    assert mutate(client, "PUT", P, without(config, "codex"), before).status_code == 200
+    assert ended(client, work)["reason"] == "not_found"
+    entry, = attention(client)
+    assert (entry["kind"], entry["agent_id"], entry["reason"], entry["thread_ref"]) == ("run_failed", "codex", "not_found", REF)
+
+
+def test_a_long_list_that_is_asked_for_often_fills_no_space(live):  # noqa: F811
+    client, app, _ = live
+    store = app.state.store
+    store.put("page", "old", dict(scope="gone", items=[], expires_at="2025-01-01T00:00:00Z"))
+    base = ended(client, call(client))
+    for n in range(4):
+        store.put("delivery", f"help-{n}", dict(base, delivery_id=f"help-{n}", agent_id="helper", thread_ref=None))
+        store.put("delivery_input", f"help-{n}", dict(data=dict(brief=dict(folder_id="root", path=f"{n}.md")), cancel=False, pending=[]))
+    store.db.commit()
+    pages = [client.get("/api/v1/attention?limit=2").json() for _ in range(5)]
+    assert all(p == pages[0] for p in pages)
+    assert len(store.documents("page")) == 1
+    rest = client.get("/api/v1/attention", params=dict(limit=3, cursor=pages[0]["next_cursor"])).json()
+    assert rest["next_cursor"] is None
+    assert len({e["attention_id"] for e in pages[0]["items"] + rest["items"]}) == 5
 
 
 def test_only_a_member_with_a_log_can_lead(live):  # noqa: F811

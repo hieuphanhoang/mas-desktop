@@ -1,11 +1,12 @@
 // Work that stopped, and requests to the lead of a project.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes, MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AgentsPage } from "./AgentsPage";
 import { InboxPage } from "./InboxPage";
 import { ProjectsPage } from "./ProjectsPage";
 import { resetSession } from "../api/client";
+import { keys } from "../api/queries";
 import type { AttentionItem } from "../api/types";
 import { FakeEventSource, agentView, attentionItem, fail, mockFetch, projectRecord, reply, session, type Handler } from "../test/mockApi";
 
@@ -22,6 +23,7 @@ const delivery = (over: object = {}) => ({
   run_id: null, process_outcome: "not_started", thread_reply_observed: false, correlation_id: "c", parent_delivery_id: null, hop_count: 0, status_url: "/x", ...over,
 });
 const SEND = "POST /api/v1/projects/p/agents/alpha/message";
+let qc: QueryClient;
 
 function open(path: string, items: AttentionItem[] = [], over: Record<string, Handler> = {}) {
   const state = { items, lead: { agent_id: "alpha" as string | null, name: "Alpha" as string | null, chosen: true, problem: null as string | null } };
@@ -46,7 +48,7 @@ function open(path: string, items: AttentionItem[] = [], over: Record<string, Ha
     [SEND]: () => reply(202, delivery()),
     ...over,
   });
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[path]}>
@@ -60,6 +62,8 @@ function open(path: string, items: AttentionItem[] = [], over: Record<string, Ha
   );
   return { state, to: (route: string) => calls.filter((c) => `${c.method} ${c.url.pathname}` === route) };
 }
+/** What the next check of the list brings. */
+const refresh = () => act(() => qc.invalidateQueries({ queryKey: keys.attention }));
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const form = () => within(screen.getByRole("form", { name: "Request to the lead" }));
 const box = () => form().getByRole("textbox") as HTMLTextAreaElement;
@@ -126,7 +130,46 @@ test("a lead that cannot work now is named with the reason, and nothing can be s
   expect(screen.getByRole("button", { name: "Send to Alpha" })).toBeDisabled();
 });
 
-test("a paused queue is resumed from its entry; then the entry says that it is solved", async () => {
+test("a follow-up that is being written survives a new try, a solved problem and a missing answer", async () => {
+  let offline = true;
+  const { state, to } = open("/inbox", [attentionItem()], { [SEND]: () => { if (offline) throw new TypeError("offline"); return reply(202, delivery()); } });
+  fireEvent.click(await screen.findByRole("button", { name: /Alpha did not reply/ }));
+  await waitFor(() => expect(box()).toHaveValue("About AGENT-001 (Alpha): "));
+  fireEvent.change(box(), { target: { value: "A long text" } });
+  // The agent tried again and failed: another entry for the same thread.
+  state.items = [attentionItem({ attention_id: "e2", kind: "run_failed", delivery_id: "d2", run_id: "run-2", reason: "run_timeout" })];
+  await refresh();
+  expect(await screen.findByText(/The run took longer than the project allows/)).toBeInTheDocument();
+  expect(box()).toHaveValue("A long text");
+  expect(screen.getByRole("listitem")).toHaveClass("list__item--on");
+  // Its sign-in was lost: the queue is paused now, and the text is still there.
+  state.items = [attentionItem({ attention_id: "e3", kind: "queue_paused", delivery_id: "d3", run_id: null, reason: "sign_in_needed: Sign in to Claude." })];
+  await refresh();
+  expect(await screen.findByRole("heading", { name: "The queue of Alpha is paused" })).toBeInTheDocument();
+  expect(box()).toHaveValue("A long text");
+  click("Send to Alpha");
+  await screen.findByText(/No answer arrived/);
+  state.items = [];
+  await refresh();
+  expect(await screen.findByText(/No longer open/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+  offline = false;
+  click("Check delivery");
+  await waitFor(() => expect(to(SEND)).toHaveLength(2));
+  const [first, second] = to(SEND);
+  expect(second.body).toEqual(first.body);
+  expect(second.headers.get("Idempotency-Key")).toBe(first.headers.get("Idempotency-Key"));
+});
+
+test("work of an agent that left the team has no links to that agent", async () => {
+  open("/inbox", [attentionItem({ kind: "run_failed", agent_id: "gone", agent_name: "gone", run_id: null, reason: "not_found" })]);
+  fireEvent.click(await screen.findByRole("button", { name: /A request for gone did not start/ }));
+  expect(await screen.findByText("gone (no longer in this team)")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "gone" })).toBeNull();
+  await waitFor(() => expect(box()).toHaveValue("About AGENT-001 (gone): "));
+});
+
+test("a paused queue is resumed from its entry; then the entry says that it is no longer open", async () => {
   const RESUME = "POST /api/v1/projects/p/agents/alpha/resume-queue";
   const paused = attentionItem({ kind: "queue_paused", run_id: null, reason: "sign_in_needed: Sign in to Claude.", waiting_count: 1 });
   const { state, to } = open("/inbox", [paused], { [RESUME]: () => { state.items = []; return reply(200, alpha.status); } });
@@ -136,7 +179,7 @@ test("a paused queue is resumed from its entry; then the entry says that it is s
   expect(screen.getByRole("link", { name: "Open Connections" })).toHaveAttribute("href", "/connections");
   state.items = [{ ...paused, attention_id: "e2", waiting_count: 2 }]; // one more request came in: still the same stop
   click("Resume queue");
-  expect(await screen.findByText("This problem is solved.")).toBeInTheDocument();
+  expect(await screen.findByText(/No longer open/)).toBeInTheDocument();
   expect(to(RESUME)).toHaveLength(1);
 });
 
@@ -159,7 +202,8 @@ test("a lead that left the team is asked for again, right in the entry", async (
   state.lead = gone;
   fireEvent.click(await screen.findByRole("button", { name: /This project needs a new lead/ }));
   fireEvent.change(await screen.findByLabelText("Lead"), { target: { value: "alpha" } });
-  expect(await screen.findByText("This problem is solved.")).toBeInTheDocument();
+  expect(await screen.findByText(/No longer open/)).toBeInTheDocument();
+  expect(await screen.findByLabelText("Lead")).toHaveValue("alpha");
   expect(to("PUT /api/v1/projects/p/lead").map((c) => c.body)).toEqual([{ agent_id: "alpha" }]);
 });
 

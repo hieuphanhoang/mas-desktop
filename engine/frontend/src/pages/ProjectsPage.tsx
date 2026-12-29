@@ -154,8 +154,10 @@ function ProjectDetail({ id }: { id: string }) {
       {cfg.agents.length > 0 && (
         <>
           <h2 className="h2">Lead</h2>
-          <LeadPanel projectId={id} />
-          <div className="row"><Link className="btn" to={`/inbox?to=${encodeURIComponent(id)}`}>Write to the lead</Link></div>
+          <div className="form">
+            <LeadPanel projectId={id} />
+            <div className="row"><Link className="btn" to={`/inbox?to=${encodeURIComponent(id)}`}>Write to the lead</Link></div>
+          </div>
         </>
       )}
 

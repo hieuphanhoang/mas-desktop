@@ -1,5 +1,5 @@
 // What the Owner reads about work that stopped. The engine says what happened, the words are here.
-import type { AttentionItem } from "../api/types";
+import { threadKey, type AttentionItem } from "../api/types";
 import { reasonText } from "./reasons";
 
 const requests = (n: number, more = "") => (n === 1 ? `1 ${more}request waits` : `${n} ${more}requests wait`);
@@ -29,6 +29,15 @@ export function attentionText(e: AttentionItem): string {
     case "log_unavailable": return `${why ?? ""} Threads and questions of this project may be missing or old.`.trim();
     case "lead_missing": return why ?? "Choose who gets your requests.";
   }
+}
+
+/** The entry of the same problem now. A new try, a resumed queue or more waiting work gives it another ID. */
+export function sameProblem(items: AttentionItem[], was: AttentionItem): AttentionItem | undefined {
+  const lane = items.filter((e) => e.project_id === was.project_id && !!e.agent_id && e.agent_id === was.agent_id);
+  return items.find((e) => e.attention_id === was.attention_id)
+    ?? lane.find((e) => !!e.delivery_id && e.delivery_id === was.delivery_id)
+    ?? lane.find((e) => !!e.thread_ref && !!was.thread_ref && threadKey(e.thread_ref) === threadKey(was.thread_ref))
+    ?? lane.find((e) => e.kind === was.kind && (e.kind === "queue_paused" || e.kind === "run_unknown"));
 }
 
 /** The page that shows the agent of this entry, and its run when there is one. */
