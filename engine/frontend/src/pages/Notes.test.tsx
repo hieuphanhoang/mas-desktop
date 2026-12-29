@@ -8,7 +8,7 @@ import { ProjectsPage } from "./ProjectsPage";
 import { ThreadsPage } from "./ThreadsPage";
 import { resetSession } from "../api/client";
 import type { ProjectNote } from "../api/types";
-import { FakeEventSource, agentView, fail, mockFetch, projectRecord, reply, session, type Handler } from "../test/mockApi";
+import { FakeEventSource, agentView, fail, mockFetch, projectRecord, reply, scheduleList, session, type Handler } from "../test/mockApi";
 
 beforeEach(() => { resetSession(); vi.stubGlobal("EventSource", FakeEventSource); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.getSelection()?.removeAllRanges(); });
@@ -43,6 +43,7 @@ function open(path: string, items: ProjectNote[] = [], over: Record<string, Hand
       markdown: THREAD, freshness: { state: "current", observed_at: "2026-12-24T00:00:00Z", reason: null }, event_cursor: "0",
     }),
     "GET /api/v1/projects/p/logs/main/threads/AGENT-004/acceptance": () => ({ accepted_at: null, current: false }),
+    "GET /api/v1/projects/p/schedules": () => scheduleList(),
     [`GET ${NOTES}`]: () => ({ items: state.items, max_notes: 12, max_characters: 600 }),
     [`POST ${NOTES}`]: (_u, init) => {
       const { source, ...body } = JSON.parse(String(init!.body)) as { kind: ProjectNote["kind"]; text: string; source?: { comment: number } };

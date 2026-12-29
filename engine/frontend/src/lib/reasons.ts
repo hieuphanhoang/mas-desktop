@@ -29,6 +29,13 @@ const SENTENCES: Record<string, string> = {
   service_restarted: "MAS was restarted during this run.",
   owner_confirmed_stopped: "You confirmed that it had stopped.",
   supervisor_error: "MAS itself had an error during this run.",
+  uncertain: "MAS is not sure how earlier work ended. Open the agent on the Agents page and look at its threads.",
+  queue_limit: "The queue of the agent is full.",
+  log_unavailable: "The log of the project cannot be read. Is its folder still there?",
+  no_lead: "This project has no lead that can get requests.",
+  manual_lead: "MAS does not start the lead by itself, so a schedule cannot use it. Choose another lead.",
+  schedule_changed: "Its schedule waits for your approval, because the setup changed.",
+  schedule_stopped: "Its schedule was paused, changed or deleted before it started.",
 };
 
 /** What the Owner reads: always words, never only a code. */

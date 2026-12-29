@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import type { AgentConnection, AttentionItem, Capabilities, Connection, UsageItem, VcsDiff, VcsFile, VcsStatus } from "../api/types";
+import type { AgentConnection, AttentionItem, Capabilities, Connection, Schedule, ScheduleList, ScheduleSetup, UsageItem, VcsDiff, VcsFile, VcsStatus } from "../api/types";
 
 export type Handler = (url: URL, init?: RequestInit) => unknown;
 
@@ -51,6 +51,12 @@ export function Wrap({ path, route, children }: { path: string; route: string; c
     </QueryClientProvider>
   );
 }
+
+/** The scheduled requests of a project, and what one of them would meet now. */
+export const scheduleList = (items: Schedule[] = [], setup: Partial<ScheduleSetup> = {}): ScheduleList => ({
+  items, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone, max_schedules: 10,
+  setup: { agent_id: "alpha", name: "Alpha", harness: "codex", model: "gpt-6-astra", effort: "high", connection: { connection_id: "codex", name: "Codex", kind: "sign_in" }, notes: [], problem: null, ...setup },
+});
 
 /** An applied project with two folders: root (the project root) and web. */
 export const projectRecord = (over: Record<string, unknown> = {}) => ({
@@ -113,7 +119,7 @@ export const usageItem = (over: Partial<UsageItem> = {}): UsageItem => ({
 export const attentionItem = (over: Partial<AttentionItem> = {}): AttentionItem => ({
   attention_id: "e1", kind: "missing_reply", project_id: "p", project_name: "P", agent_id: "alpha", agent_name: "Alpha",
   thread_ref: { project_id: "p", log_id: "main", thread_id: "AGENT-001" }, thread_title: "Fix the tests", log_id: null,
-  delivery_id: "d1", run_id: "run-1", reason: "missing_reply", waiting_count: 0, since: "2026-12-24T00:00:00Z", ...over,
+  delivery_id: "d1", run_id: "run-1", reason: "missing_reply", waiting_count: 0, since: "2026-12-24T00:00:00Z", schedule: null, ...over,
 });
 
 export function agentView(id: string, name: string) {

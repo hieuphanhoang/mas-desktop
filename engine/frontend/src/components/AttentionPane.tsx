@@ -2,10 +2,10 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { idempotencyKey } from "../api/client";
-import { useAgentAction, useDismissAttention, useProject } from "../api/queries";
+import { useAgentAction, useDismissAttention, useProject, useScheduleActions } from "../api/queries";
 import type { AttentionItem } from "../api/types";
 import { agentLink, attentionText, attentionTitle } from "../lib/attention";
-import { LeadPanel, LeadRequest } from "./Lead";
+import { LeadPanel, LeadRequest, Sent } from "./Lead";
 import { Button, ErrorNote, Sep, fmtTime } from "./ui";
 
 export function AttentionRow({ e }: { e: AttentionItem }) {
@@ -28,6 +28,8 @@ export function AttentionPane({ opened, now, onDismissed }: { opened: AttentionI
   if (!follow && (e.kind === "missing_reply" || e.kind === "run_failed")) setFollow(true);
   const dismiss = useDismissAttention();
   const resume = useAgentAction(e.project_id).resumeQueue;
+  const { run } = useScheduleActions(e.project_id);
+  const schedule = `/projects/${encodeURIComponent(e.project_id)}#schedules`;
   const project = useProject(e.project_id);
   const removed = !!e.agent_id && !!project.data && !project.data.config.agents.some((a) => a.id === e.agent_id);
   const t = e.thread_ref;
@@ -46,11 +48,15 @@ export function AttentionPane({ opened, now, onDismissed }: { opened: AttentionI
         {e.kind === "queue_paused" && <Button variant="primary" disabled={resume.isPending} onClick={() => resume.mutate({ agent: e.agent_id!, key: idempotencyKey() })}>Resume queue</Button>}
         {e.kind === "queue_paused" && e.reason && <Link className="btn" to="/connections">Open Connections</Link>}
         {e.kind === "run_unknown" && <Link className="btn btn--primary" to={agentLink(e)}>Open {e.agent_name}</Link>}
+        {e.kind === "run_missed" && <Button variant="primary" disabled={run.isPending} onClick={() => run.mutate(e.schedule!)}>Run it now</Button>}
+        {e.kind === "run_missed" && <Link className="btn" to={schedule}>Open the schedule</Link>}
+        {e.kind === "schedule_changed" && <Link className="btn btn--primary" to={schedule}>Check it</Link>}
         {e.kind === "log_unavailable" && <Link className="btn btn--primary" to={`/projects/${e.project_id}`}>Open project</Link>}
         <Button disabled={dismiss.isPending} title="Hides this entry. It solves nothing; a new problem gets a new entry."
           onClick={() => dismiss.mutate({ id: e.attention_id, key: idempotencyKey() }, { onSuccess: onDismissed })}>Dismiss</Button>
       </div>}
-      <ErrorNote error={resume.error ?? dismiss.error} />
+      <ErrorNote error={resume.error ?? run.error ?? dismiss.error} />
+      {run.data?.last_run?.delivery && <Sent d={run.data.last_run.delivery} />}
       {e.kind === "lead_missing" && <LeadPanel projectId={e.project_id} />}
       {follow && (
         <section className="panel">

@@ -91,6 +91,12 @@ export type ProjectLead = S["ProjectLead"];
 export type ProjectNote = S["ProjectNote"];
 export type ProjectNoteList = S["ProjectNoteList"];
 export type NoteKind = S["NoteKind"];
+export type Schedule = S["Schedule"];
+export type ScheduleList = S["ScheduleList"];
+export type SchedulePart = S["SchedulePart"];
+export type ScheduleSetup = S["ScheduleSetup"];
+export type ScheduledRun = S["ScheduledRun"];
+export type NewSchedule = S["NewSchedule"];
 export type ThreadAcceptance = S["ThreadAcceptance"];
 export type AttentionItem = S["AttentionItem"];
 
