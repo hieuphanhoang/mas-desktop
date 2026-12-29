@@ -34,6 +34,7 @@ from .suggest_roster import suggest_roster
 from .templates import install_template_routes
 from .runtime import Runtime
 from .runtime_routes import install_routes
+from .usage import install_usage_routes
 from .vcs import install_vcs_routes
 from .events import Events
 from .files import install_file_routes
@@ -388,6 +389,7 @@ def create_app(state_dir: Path, contract_dir: Path, static_dir: Path | None = No
     install_acceptance_routes(app, runtime, body, mutation)
     install_template_routes(app, runtime, validator, body, mutation)
     install_note_routes(app, runtime, body, mutation)
+    install_usage_routes(app, runtime)
     install_connection_routes(app, runtime, body, mutation, mutation_response)
     install_chat_routes(app, runtime, events, body, mutation_response)
     install_mcp_routes(app, runtime, body, mutation, mutation_response, settings_home)

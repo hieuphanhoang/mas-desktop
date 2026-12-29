@@ -65,7 +65,9 @@ def test_streamed_text_model_and_usage(provider, stub):
     message, error = ask(provider, stub)
     assert error is None and message["text"] == "Hello **you** \U0001f680"
     assert message["model"].startswith(MODELS[provider]) and message["reason"] is None
-    assert message["usage"] == dict(input_tokens=100, output_tokens=20)
+    # Each provider counts in its own way. This is the same answer in all of them.
+    cached = None if provider == "openai_compatible" else 40
+    assert message["usage"] == dict(input_tokens=100, cached_input_tokens=cached, output_tokens=20)
     sent = stub.asked()[0]
     assert "tools" not in sent and "Be brief." in json.dumps(sent)
     assert not {"temperature", "top_p", "top_k", "thinking", "fallbacks", "tool_choice"} & set(sent)
@@ -102,7 +104,7 @@ def test_files_are_read_in_rounds(provider, stub, folder):
     assert error is None and message["text"] == "I look first.\n\nSee src/main.c:3."
     assert [(step["kind"], step["label"], step["state"]) for step in message["steps"]] == [
         ("list", "project", "done"), ("read", "src/main.c, lines 1-4", "done"), ("read", ".env", "refused")]
-    assert message["usage"] == dict(input_tokens=300, output_tokens=60)
+    assert {name: message["usage"][name] for name in ("input_tokens", "output_tokens")} == dict(input_tokens=300, output_tokens=60)
     first, second, third = map(json.dumps, stub.asked())
     assert "list_folder" in first and "return tick" not in first
     assert "3\\\\t    return tick();" in second or "3\\t    return tick();" in second

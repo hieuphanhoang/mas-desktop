@@ -490,6 +490,7 @@ class AgyAdapter(Adapter):
             except AcpError:
                 turn.error = "provider_error"
                 break
+            turn.used(answer.get("usage"))
             if answer.get("stopReason") not in ("end_turn", "max_tokens") or not answer.get("usage"):
                 turn.error = "provider_error"  # a failed model request ends the turn too, but without a count of tokens
                 break

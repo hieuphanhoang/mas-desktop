@@ -31,6 +31,12 @@ and names every assignment that has no place there, instead of keeping it or poi
 gets the active ones as `project_notes`, a field of its own with date and source, so the request stays as it was
 written. They belong to one project; a template does not hold them.
 
+*Usage.* A run keeps its `model`, `effort` and `usage`, and `usage` also has `cached_input_tokens` and `charge`. The
+CLIs count in different ways, so MAS brings them into one: input with its cached part, output with the thinking, and
+only what this run used. `GET /usage` sums runs and chat answers up for today or seven days. What nobody reported is
+`null`, never 0 and never an estimate. Runs from before have no counts. When a chat is deleted, only its counts stay,
+for eight days.
+
 *Acceptance.* `GET` and `PUT .../threads/{thread_id}/acceptance`: the Owner's own decision about a result, apart
 from everything that agents write. It covers the comments that were there; a later comment makes it outdated.
 

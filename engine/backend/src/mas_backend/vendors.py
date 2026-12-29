@@ -12,6 +12,7 @@ import re
 from urllib.parse import quote
 
 from .chat_tools import MAX_CALLS, TOOLS
+from .usage import charge, plus, read
 from .vendor_http import VendorError, client, cut_off, fetch, stream, unreadable, without_key
 
 SILENCE = 600.0  # a model may think that long without a sign, and a local one may first have to load
@@ -47,7 +48,7 @@ class Talk:
 
     def __init__(self, login, question, tools, answer):
         self.login, self.question, self.tools, self.answer = login, question, tools, answer
-        self.input = self.output = None  # tokens of the finished requests
+        self.used = None  # by the finished requests
 
     async def prepare(self, http):
         """What has to be known before the first request."""
@@ -64,11 +65,11 @@ class Talk:
         return VendorError("refused", "The model refused to answer." + (f" It said: {why}" if why else "")
                            + " This question is left out when you ask the next one.")
 
-    def count(self, given, written):
+    def count(self, value):
         """Add what one request used. A provider may leave numbers out."""
-        self.input = given if self.input is None else self.input + (given or 0)
-        self.output = written if self.output is None else self.output + (written or 0)
-        self.answer.used(self.input, self.output)
+        used, cost = read(self.login.provider, value), charge(self.login.base_url, value)
+        self.used = plus(self.used, dict(used, charge=cost) if used and cost else used)
+        self.answer.used(self.used)
 
     def cut_at_limit(self):
         self.answer.incomplete("length_limit", "The answer ends here because it reached the greatest length for this model.")
@@ -131,8 +132,7 @@ class Anthropic(Talk):
     def finish(self):
         if not self.complete:
             raise cut_off(self.login)
-        read = [self.usage.get(name) for name in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
-        self.count(sum(filter(None, read)), self.usage.get("output_tokens"))
+        self.count(self.usage)
         if self.stop == "refusal":
             raise self.refused(self.details.get("explanation"))
         if self.stop == "tool_use":
@@ -192,8 +192,7 @@ class Responses(Talk):
     def finish(self):
         if self.last is None:
             raise cut_off(self.login)
-        usage = self.last.get("usage") or {}
-        self.count(usage.get("input_tokens"), usage.get("output_tokens"))
+        self.count(self.last.get("usage"))
         if self.last.get("error"):
             raise self.problem(self.last["error"])
         why = (self.last.get("incomplete_details") or {}).get("reason")
@@ -258,7 +257,7 @@ class Completions(Talk):
     def finish(self):
         if self.stop is None:
             raise cut_off(self.login)
-        self.count(self.usage.get("prompt_tokens"), self.usage.get("completion_tokens"))
+        self.count(self.usage)
         if self.refusal or self.stop == "content_filter":
             raise self.refused(self.refusal)
         if self.stop == "length":
@@ -308,8 +307,7 @@ class Gemini(Talk):
     def finish(self):
         if self.stop is None:
             raise cut_off(self.login)
-        used = [self.usage.get(name) for name in ("promptTokenCount", "toolUsePromptTokenCount", "candidatesTokenCount", "thoughtsTokenCount")]
-        self.count(None if used[0] is None else used[0] + (used[1] or 0), None if used[2] is used[3] is None else (used[2] or 0) + (used[3] or 0))
+        self.count(self.usage)
         if self.stop in ("SAFETY", "RECITATION", "LANGUAGE", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"):
             raise self.refused(self.note or self.stop)
         if self.stop == "MAX_TOKENS":

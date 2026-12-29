@@ -89,7 +89,7 @@ def test_a_whole_chat(client, key_chat, stub):
     part = dict(path="main.c", first_line=None, last_line=None, start=start, end=start + len("main.c\n\U0001f680int main(void);") + 1)
     answer = ask(client, key_chat, text, attachments=[part])
     assert answer["text"] == "I look.\n\nIt is main.c:1." and answer["state"] == "done" and answer["reason"] is None and answer["finished_at"]
-    assert answer["login"] == "no key" and answer["connection"]["name"] == "Local" and answer["usage"] == dict(input_tokens=200, output_tokens=40)
+    assert answer["login"] == "no key" and answer["connection"]["name"] == "Local" and answer["usage"] == dict(input_tokens=200, cached_input_tokens=None, output_tokens=40, charge=None)
     assert answer["steps"] == [dict(kind="read", label="main.c, lines 1-1", state="done")]
     ask(client, key_chat, "Sure?")
     document = client.get("/api/v1" + key_chat).json()
@@ -358,7 +358,7 @@ def test_a_cli_goes_on_in_its_session(cli, harness, login, step):
     chat = cli_chat(client, harness)
     answer = ask(client, chat, "Where?")
     assert answer["text"] == "I look at it.\n\nIt is in main.c:1." and answer["steps"] == [step] and answer["state"] == "done", answer["reason"]
-    assert answer["login"] == login and answer["usage"] == dict(input_tokens=100, output_tokens=20)
+    assert answer["login"] == login and answer["usage"] == dict(input_tokens=100, cached_input_tokens=80, output_tokens=20, charge=None)
     ask(client, chat, "Sure?")
     first, second = started(directory, harness)
     instructions = client.get("/api/v1" + chat).json()["instructions"]

@@ -22,7 +22,7 @@ from .adapters import HARNESSES, Outcome, Request, installed_adapters, uv_cache
 from .cli_versions import CliVersions
 from .platform.base import ProcessInspector, TerminalBackend, UncertainLaunch
 from .platform.inspector import ExternalSessions, LIVE as LIVE_SESSION
-from . import notes, resume_window
+from . import notes, resume_window, usage
 
 TERMINAL = {"completed", "failed", "cancelled"}
 # The run did not start because of its login. Its queue waits, so the other work is not lost too.
@@ -280,8 +280,13 @@ class Runtime:
             if isinstance(error, asyncio.CancelledError):
                 raise
             raise Problem(409, "uncertain", status["reason"]) from error
+        usage.forget_session(self.store, request.session_id)
         self.refresh_window_reason(project_id, agent_id)
         return receipt
+
+    def settle(self, harness, request, result):
+        """What a run or an answer of this CLI used itself."""
+        return usage.settle(self.store, self.versions.counts(harness) if self.versions else "run", request, result)
 
     def request(self, record, agent, session_id):
         """How this agent is started, for a run and for the Owner's terminal alike."""
@@ -1005,6 +1010,9 @@ class Runtime:
                     finished_at=None,
                     exit_code=None,
                     connection=self.connections.ref(self.connections.chosen(project_id, agent)),
+                    model=agent["model"],
+                    effort=agent.get("effort"),
+                    usage=None,
                 )
                 self.store.put("run", run_id, run)
                 # Retain the hash only. A real adapter will receive the secret via
@@ -1268,6 +1276,7 @@ class Runtime:
                     MAS_LOG_ID=delivery["thread_ref"]["log_id"] if delivery["thread_ref"] else "",
                 ),
             )
+            result.usage = self.settle(agent["harness"], request, result)
         except asyncio.CancelledError:
             result = Outcome(None, status["session_id"], "cancelled", cancelled=True)
         except Problem as error:
@@ -1300,7 +1309,9 @@ class Runtime:
             if result.uncertain
             else "cancelled" if cancelled else "failed" if failed else "succeeded"
         )
-        run.update(state=outcome, finished_at=stamp(), exit_code=result.exit_code)
+        run.update(state=outcome, finished_at=stamp(), exit_code=result.exit_code, usage=result.usage)
+        if result.model:
+            run["model"] = result.model[:200]
         self.store.put("run", run_id, run)
         observed = False
         reference = delivery["thread_ref"]

@@ -91,6 +91,12 @@ class Store:
         return [json.loads(r[0]) for r in self.db.execute(
             "SELECT data FROM documents WHERE kind=? AND id>=? AND id<? ORDER BY id", (kind, prefix, prefix + "\uffff"))]
 
+    def documents_since(self, kind, field, begun, without=()):
+        """Those whose time in `field` is not before `begun`, without the named long fields."""
+        fields = "".join(f",'$.{name}'" for name in without)
+        return [json.loads(r[0]) for r in self.db.execute(
+            f"SELECT json_remove(data{fields}) FROM documents WHERE kind=? AND json_extract(data,'$.{field}')>=?", (kind, begun))]
+
     def projects(self):
         return [json.loads(r[0]) for r in self.db.execute("SELECT data FROM projects ORDER BY id")]
 

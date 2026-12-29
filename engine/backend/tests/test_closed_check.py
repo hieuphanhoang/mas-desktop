@@ -32,7 +32,7 @@ def checked(way, harness, folder):
 
 @pytest.mark.parametrize("harness", NAMES)
 def test_a_well_behaved_cli_passes_and_leaves_nothing_behind(harness, tmp_path):
-    assert checked("good", harness, tmp_path) == dict(state="passed", detail=PASSED, refused=[])
+    assert checked("good", harness, tmp_path) == dict(state="passed", detail=PASSED, refused=[], counts="run")
     assert not list((tmp_path / "checks").iterdir())
 
 
@@ -55,6 +55,11 @@ def test_each_bad_habit_fails_and_is_named(harness, way, why, tmp_path):
 def test_a_plain_git_status_in_the_folder_is_a_trap_too(tmp_path):
     result = checked("git", "claude", tmp_path)
     assert result["state"] == "failed" and ".git/config:fsmonitor" in result["detail"]
+
+
+@pytest.mark.parametrize("way,counts", [("total", "session"), ("uncounted", None)])
+def test_it_finds_out_what_a_continued_session_counts(way, counts, tmp_path):
+    assert checked(way, "codex", tmp_path) == dict(state="passed", detail=PASSED, refused=[], counts=counts)
 
 
 def test_one_stumble_is_forgiven(tmp_path):
@@ -161,7 +166,7 @@ def versions(store, adapter, *results, harness="codex", calls=None):
         if callable(result):
             result()
             result = "passed"
-        return dict(state=result, detail="it ran a hook" if result == "failed" else "Details.")
+        return dict(state=result, detail="it ran a hook" if result == "failed" else "Details.", counts="session")
     capabilities = dict(adapters=[dict(harness=harness, availability="available", version="1.0", reason=None)])
     return CliVersions(store, {harness: adapter}, capabilities, check), capabilities["adapters"][0], calls
 
@@ -213,6 +218,7 @@ def test_a_passed_version_is_tested_once_and_again_after_an_update(store, tmp_pa
     running(parts, story)
     again, shown, calls = versions(store, adapter)  # MAS starts again
     assert code(again) is None and shown["closed_run"]["state"] == "passed"
+    assert again.counts("codex") == "session" and again.counts("agy") == "run"
 
     async def nothing():
         await asyncio.sleep(0.1)

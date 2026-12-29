@@ -10,7 +10,7 @@ PENDING, FAILED = "cli_check_pending", "cli_check_failed"
 RETRY = (30, 120, 600, 1800)  # seconds until a test that did not work out is tried again
 LOOK = 60  # seconds between two looks at the program files, so that an update is tested before it is needed
 # What decides how a CLI is started: with other code an old result says nothing.
-SOURCES = ("adapters", "closed_check", "closed_runs", "guard_paths", "logins", "mcp_options", "opencode", "programs", "stand_in")
+SOURCES = ("adapters", "closed_check", "closed_runs", "guard_paths", "logins", "mcp_options", "opencode", "programs", "stand_in", "usage")
 UNTESTED = dict(agy="There is no free test for agy yet. MAS checks before each run that nothing else would start with it, and does not start it otherwise.")
 
 
@@ -67,6 +67,10 @@ class CliVersions:
             raise Problem(409, FAILED, self.sentence(harness, result))
         if result["state"] != "passed" and not waiting:
             raise Problem(409, PENDING, self.sentence(harness, result), retryable=True)
+
+    def counts(self, harness):
+        """What this version counts when it goes on in a session: its "run", or the whole "session". None if the test could not tell."""
+        return self.results[harness].get("counts") if harness in self.results else "run"  # agy, tried by hand
 
     def hold(self, harness):
         """Why queued work has to wait, or None."""
@@ -127,7 +131,7 @@ class CliVersions:
     def finish(self, harness, result, found, version=None):
         if self.results[harness] is not result:
             return  # the program changed meanwhile, and this verdict is about the old one
-        result.update(state=found["state"], detail=found["detail"], version=version, checked_at=stamp())
+        result.update(state=found["state"], detail=found["detail"], version=version, checked_at=stamp(), counts=found.get("counts"))
         if found["state"] == "not_checked":
             tries = self.tries[harness] = self.tries.get(harness, 0) + 1
             self.wait[harness] = asyncio.get_running_loop().time() + RETRY[min(tries, len(RETRY)) - 1]

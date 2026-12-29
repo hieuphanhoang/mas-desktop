@@ -15,6 +15,7 @@ from .chat_tools import FolderTools
 from .common import Problem, stamp, token
 from .connections import CHAT_SIGN_INS
 from .files import list_folder, shown
+from .usage import keep_counts
 from .vcs import Folder
 from .vendor_http import VendorError
 from .vendors import Question, write_answer
@@ -94,8 +95,8 @@ class Answer:
         self.message["login"] = shown(login)[:200]
         self.touch()
 
-    def used(self, given, written):
-        self.message["usage"] = dict(input_tokens=given, output_tokens=written)
+    def used(self, usage):
+        self.message["usage"] = usage
 
     def incomplete(self, code, text):
         self.message["reason"] = dict(code=code, message=text)
@@ -228,7 +229,9 @@ class Chats:
 
     def delete(self, chat):
         self.not_busy(chat)
-        for message in self.store.documents_of("chat_message", chat["chat_id"] + "-"):
+        messages = self.store.documents_of("chat_message", chat["chat_id"] + "-")
+        keep_counts(self.store, chat, messages)
+        for message in messages:
             self.store.remove("chat_message", message["message_id"])
         self.store.remove("chat", chat["chat_id"])
 
@@ -334,7 +337,7 @@ class Chats:
             known = None  # it lacks what another one answered meanwhile
         request = Request(model=chat["model"], cwd=folder.root, session_id=known and known["id"], effort=chat["effort"], permission_profile="read_only",
                           login=login, state_dir=self.store.directory, session_label=f"MAS chat: {chat['title']}")
-        return await ask_cli(answer.adapter, request, text, turns, answer)
+        return await ask_cli(answer.adapter, request, text, turns, answer, lambda *ran: self.runtime.settle(answer.adapter.harness, *ran))
 
     def turns(self, chat):
         """The conversation up to the new question, oldest first. A question that a model refused would only be refused again."""
@@ -388,4 +391,4 @@ async def simulate(answer, folder, delay):
     for part in parts:
         answer.write(part)
         await asyncio.sleep(3 * delay / len(parts))
-    answer.used(1200, 90)
+    answer.used(dict(input_tokens=1200, cached_input_tokens=None, output_tokens=90))

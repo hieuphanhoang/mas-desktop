@@ -23,7 +23,7 @@ def read(harness, root, *events, outcome=None, errors="", session=None):
                 return outcome or Outcome(0, "s1", login="Claude Max")
         Replay.harness = harness
         try:
-            return message, await run(Replay(), Request("m", root, session), "Question", answer)
+            return message, await run(Replay(), Request("m", root, session), "Question", answer, lambda _, outcome: outcome.usage)
         except (VendorError, SessionGone) as error:
             return message, error
     return asyncio.run(work())
@@ -43,9 +43,9 @@ START = dict(type="stream_event", event=dict(type="message_start", message={}))
 def test_claude_whole_blocks_count_and_a_new_start_drops_the_half(tmp_path):
     message, session = read("claude", tmp_path, dict(type="system", subtype="init", model="claude-x"), START, delta("Half "), START, delta("Fir"), delta("st"),
                             assistant(dict(type="text", text="First.")), START, delta("Second"), assistant(dict(type="text", text="Second one.")),
-                            dict(type="result", subtype="success", is_error=False, usage=dict(input_tokens=1, cache_read_input_tokens=2, output_tokens=3)))
+                            dict(type="result", subtype="success", is_error=False), outcome=Outcome(0, "s1", login="Claude Max", usage=dict(input_tokens=3)))
     assert session == "s1" and message["text"] == "First.\n\nSecond one." and message["model"] == "claude-x" and message["login"] == "Claude Max"
-    assert message["usage"] == dict(input_tokens=3, output_tokens=3)
+    assert message["usage"] == dict(input_tokens=3)
 
 
 def test_claude_steps(tmp_path):
@@ -76,9 +76,9 @@ def test_codex(tmp_path):
         item("completed", ident="3", type="command_execution", command="bash -lc 'rm x'", status="declined"),
         item("completed", ident="4", type="file_change", status="failed"), item("completed", ident="5", type="web_search", query="tick"),
         item("completed", ident="6", type="error", message="model rerouted: gpt-a -> gpt-b (Safety)"), dict(type="error", message="Reconnecting... 1/5"),
-        item("completed", ident="7", type="agent_message", text="Second."), dict(type="turn.completed", usage=dict(input_tokens=9, output_tokens=4)),
+        item("completed", ident="7", type="agent_message", text="Second."), dict(type="turn.completed"),
         outcome=Outcome(0, "s1", "provider_error", login="ChatGPT"))
-    assert session == "s1" and message["text"] == "First.\n\nSecond." and message["model"] == "gpt-b" and message["usage"]["input_tokens"] == 9
+    assert session == "s1" and message["text"] == "First.\n\nSecond." and message["model"] == "gpt-b" and message["usage"] is None
     assert [(step["kind"], step["label"], step["state"]) for step in message["steps"]] == [
         ("command", 'rg "tick"', "done"), ("command", "rm x", "refused"), ("other", "Change files", "refused"), ("other", "Web search: tick", "done")]
 
@@ -95,9 +95,8 @@ def test_agy(tmp_path):
         update("tool_call", toolCallId="c1", name="read_file", status="in_progress", kind="read", title="File " + path, locations=[dict(path=path)]),
         update("tool_call_update", toolCallId="c1", status="completed"),
         update("tool_call", toolCallId="c2", name="run_command", status="failed", kind="execute", title="echo hello > made.txt", rawOutput="user denied permission to run command"),
-        dict(method="session/update", params=said("Three.", "step-4")),
-        update("usage_update", used=5, size=9, _meta=dict(antigravity=dict(turnUsage=dict(inputTokens=14, outputTokens=8)))))
-    assert message["text"] == "One two.\n\nThree." and message["usage"] == dict(input_tokens=14, output_tokens=8)
+        dict(method="session/update", params=said("Three.", "step-4")))
+    assert message["text"] == "One two.\n\nThree."
     assert [(step["kind"], step["label"], step["state"]) for step in message["steps"]] == [("read", "src/a.c", "done"), ("command", "echo hello > made.txt", "refused")]
 
 

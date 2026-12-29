@@ -1662,6 +1662,26 @@ paths:
                   next_cursor: {$ref: '#/components/schemas/NullableCursor'}
                   sources: {type: array, items: {$ref: '#/components/schemas/LogView'}}
         default: {$ref: '#/components/responses/Error'}
+  /usage:
+    get:
+      operationId: getUsage
+      security: [{LocalSession: []}]
+      summary: What agents and chats used, today or in the last seven days
+      description: |
+        Counted from the stored runs and answers, over all projects, with one item
+        for each project, connection and model. An activity belongs to the day it
+        began. The numbers are the ones that the CLIs and providers reported: MAS
+        estimates nothing, knows no prices and asks nobody for this. Work that a
+        person did by hand and terminals of the Owner are not in it.
+      parameters:
+        - {name: period, in: query, schema: {$ref: '#/components/schemas/UsagePeriod'}}
+      responses:
+        '200':
+          description: The items by project, connection and model.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UsageReport'}
+        default: {$ref: '#/components/responses/Error'}
   /attention:
     get:
       operationId: listAttention
@@ -2423,15 +2443,7 @@ components:
         login: {type: [string, 'null'], maxLength: 200, description: 'What the check just before sending found, for example "Claude Max" or "API key ...1234".'}
         model: {type: [string, 'null'], maxLength: 200, description: The model that answered as the provider named it; until then the chosen one.}
         effort: {type: [string, 'null'], maxLength: 40}
-        usage:
-          anyOf:
-            - type: 'null'
-            - type: object
-              additionalProperties: false
-              required: [input_tokens, output_tokens]
-              properties:
-                input_tokens: {type: [integer, 'null'], minimum: 0, description: 'Of all requests of this answer, including text the provider had cached.'}
-                output_tokens: {type: [integer, 'null'], minimum: 0}
+        usage: {anyOf: [{$ref: 'events.schema.json#/$defs/TokenUsage'}, {type: 'null'}]}
         reason:
           anyOf:
             - type: 'null'
@@ -2944,6 +2956,56 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/ProjectNote'}}
         max_notes: {type: integer}
         max_characters: {type: integer, description: Per note.}
+    UsagePeriod:
+      type: string
+      enum: [today, week]
+      default: today
+      description: week is today and the six days before. A day begins at midnight in the time zone of this computer.
+    UsageItem:
+      type: object
+      additionalProperties: false
+      required: [project_id, project_name, connection, model, runs, chat_turns, running, complete, input_tokens, cached_input_tokens, cached_reported, output_tokens, charges, charged]
+      properties:
+        project_id: {$ref: '#/components/schemas/Id'}
+        project_name: {type: string}
+        connection: {anyOf: [{$ref: '#/components/schemas/ConnectionRef'}, {type: 'null'}], description: null for a run from before connections were noted.}
+        model: {type: [string, 'null'], maxLength: 200, description: null for a run from before models were noted.}
+        runs: {type: integer, minimum: 0, description: 'Agent runs, however they ended.'}
+        chat_turns: {type: integer, minimum: 0, description: 'Questions in a chat with their answers, however those ended.'}
+        running: {type: integer, minimum: 0, description: How many of both still work. Their numbers follow at the end.}
+        complete: {type: integer, minimum: 0, description: 'How many of both ended well and reported their tokens. If it is less than runs and chat_turns together, the sums below are partial.'}
+        input_tokens: {type: [integer, 'null'], minimum: 0, description: 'With the part from the cache. null, not 0, when none of them reported it.'}
+        cached_input_tokens: {type: [integer, 'null'], minimum: 0}
+        cached_reported: {type: integer, minimum: 0, description: How many of both named the part from the cache.}
+        output_tokens: {type: [integer, 'null'], minimum: 0}
+        charges: {type: array, items: {$ref: 'events.schema.json#/$defs/Charge'}, description: 'What the providers named, one sum for each unit. Empty when nobody named one.'}
+        charged: {type: integer, minimum: 0, description: How many of both came with a charge.}
+    QuotaWindow:
+      type: object
+      additionalProperties: false
+      required: [name, used_percent, resets_at]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 60, description: 'As the CLI names it, such as five_hour or seven_day.'}
+        used_percent: {type: number, minimum: 0}
+        resets_at: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}]}
+    Quota:
+      type: object
+      additionalProperties: false
+      required: [connection, windows, seen_at]
+      description: What a CLI last said about the limits of a subscription. Windows that were reset since then are left out.
+      properties:
+        connection: {$ref: '#/components/schemas/ConnectionRef'}
+        windows: {type: array, minItems: 1, items: {$ref: '#/components/schemas/QuotaWindow'}}
+        seen_at: {$ref: '#/components/schemas/Timestamp'}
+    UsageReport:
+      type: object
+      additionalProperties: false
+      required: [period, since, items, quotas]
+      properties:
+        period: {$ref: '#/components/schemas/UsagePeriod'}
+        since: {$ref: '#/components/schemas/Timestamp'}
+        items: {type: array, items: {$ref: '#/components/schemas/UsageItem'}}
+        quotas: {type: array, items: {$ref: '#/components/schemas/Quota'}, description: 'Only connections whose CLI names them, without a question from MAS.'}
     ThreadAcceptance:
       type: object
       additionalProperties: false

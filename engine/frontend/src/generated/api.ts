@@ -1409,6 +1409,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What agents and chats used, today or in the last seven days
+         * @description Counted from the stored runs and answers, over all projects, with one item
+         *     for each project, connection and model. An activity belongs to the day it
+         *     began. The numbers are the ones that the CLIs and providers reported: MAS
+         *     estimates nothing, knows no prices and asks nobody for this. Work that a
+         *     person did by hand and terminals of the Owner are not in it.
+         */
+        get: operations["getUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/attention": {
         parameters: {
             query?: never;
@@ -1977,11 +2001,7 @@ export interface components {
             /** @description The model that answered as the provider named it; until then the chosen one. */
             model: string | null;
             effort: string | null;
-            usage: null | {
-                /** @description Of all requests of this answer, including text the provider had cached. */
-                input_tokens: number | null;
-                output_tokens: number | null;
-            };
+            usage: components["schemas"]["TokenUsage"] | null;
             /** @description Why an answer failed or is not complete. */
             reason: null | {
                 code: string;
@@ -2377,6 +2397,57 @@ export interface components {
             max_notes: number;
             /** @description Per note. */
             max_characters: number;
+        };
+        /**
+         * @description week is today and the six days before. A day begins at midnight in the time zone of this computer.
+         * @default today
+         * @enum {string}
+         */
+        UsagePeriod: "today" | "week";
+        UsageItem: {
+            project_id: components["schemas"]["Id"];
+            project_name: string;
+            /** @description null for a run from before connections were noted. */
+            connection: components["schemas"]["ConnectionRef"] | null;
+            /** @description null for a run from before models were noted. */
+            model: string | null;
+            /** @description Agent runs, however they ended. */
+            runs: number;
+            /** @description Questions in a chat with their answers, however those ended. */
+            chat_turns: number;
+            /** @description How many of both still work. Their numbers follow at the end. */
+            running: number;
+            /** @description How many of both ended well and reported their tokens. If it is less than runs and chat_turns together, the sums below are partial. */
+            complete: number;
+            /** @description With the part from the cache. null, not 0, when none of them reported it. */
+            input_tokens: number | null;
+            cached_input_tokens: number | null;
+            /** @description How many of both named the part from the cache. */
+            cached_reported: number;
+            output_tokens: number | null;
+            /** @description What the providers named, one sum for each unit. Empty when nobody named one. */
+            charges: components["schemas"]["Charge"][];
+            /** @description How many of both came with a charge. */
+            charged: number;
+        };
+        QuotaWindow: {
+            /** @description As the CLI names it, such as five_hour or seven_day. */
+            name: string;
+            used_percent: number;
+            resets_at: components["schemas"]["Timestamp"] | null;
+        };
+        /** @description What a CLI last said about the limits of a subscription. Windows that were reset since then are left out. */
+        Quota: {
+            connection: components["schemas"]["ConnectionRef"];
+            windows: components["schemas"]["QuotaWindow"][];
+            seen_at: components["schemas"]["Timestamp"];
+        };
+        UsageReport: {
+            period: components["schemas"]["UsagePeriod"];
+            since: components["schemas"]["Timestamp"];
+            items: components["schemas"]["UsageItem"][];
+            /** @description Only connections whose CLI names them, without a question from MAS. */
+            quotas: components["schemas"]["Quota"][];
         };
         ThreadAcceptance: {
             accepted_at: components["schemas"]["Timestamp"] | null;
@@ -3042,6 +3113,23 @@ export interface components {
         };
         /** @description Monotonic sequence encoded as decimal string to avoid JavaScript precision loss. Compare as BigInt, never lexically. 0 precedes first event. */
         Cursor: string;
+        /** @description What the provider said that it charged. MAS never calculates a price. */
+        Charge: {
+            amount: number;
+            /** @description As the provider names it, for example credits. */
+            unit: string;
+        };
+        /** @description What the CLI or the provider reported. null means that it did not say. MAS estimates nothing. A run or an answer that did not end well may have used more than this. */
+        TokenUsage: {
+            /** @description Everything the model read in all requests, including the part that came from the provider's cache. */
+            input_tokens: number | null;
+            /** @description The part of input_tokens that came from the provider's cache. Absent before 0.11.0. */
+            cached_input_tokens?: number | null;
+            /** @description Everything the model wrote, including its thinking. */
+            output_tokens: number | null;
+            /** @description Only when the provider names it. */
+            charge?: components["schemas"]["Charge"] | null;
+        };
         /** @description Derived from authenticated delivery input or the parent delivery. Owner has null agent_id; unknown is only for missing historical ancestry. No identity inferred from comment text. */
         CallCaller: {
             /** @enum {unknown} */
@@ -3062,6 +3150,12 @@ export interface components {
             exit_code: number | null;
             /** @description The only login or key this run was given. Absent in runs before 0.9.0. */
             connection?: components["schemas"]["ConnectionRef"];
+            /** @description As the CLI named it; until then, or when it does not, the chosen one. Absent in runs before 0.11.0. */
+            model?: string | null;
+            /** @description Absent in runs before 0.11.0. */
+            effort?: string | null;
+            /** @description null until the run ended, and when nothing was reported. Absent in runs before 0.11.0. */
+            usage?: components["schemas"]["TokenUsage"] | null;
         };
         ProjectChanged: {
             project_id: components["schemas"]["Id"];
@@ -3161,6 +3255,23 @@ export interface components {
                     /** @enum {unknown} */
                     kind: "sign_in" | "api_key";
                 };
+                /** @description What the CLI or the provider reported. null means that it did not say. MAS estimates nothing. A run or an answer that did not end well may have used more than this. */
+                TokenUsage: {
+                    /** @description Everything the model read in all requests, including the part that came from the provider's cache. */
+                    input_tokens: number | null;
+                    /** @description The part of input_tokens that came from the provider's cache. Absent before 0.11.0. */
+                    cached_input_tokens?: number | null;
+                    /** @description Everything the model wrote, including its thinking. */
+                    output_tokens: number | null;
+                    /** @description Only when the provider names it. */
+                    charge?: components["schemas"]["Charge"] | null;
+                };
+                /** @description What the provider said that it charged. MAS never calculates a price. */
+                Charge: {
+                    amount: number;
+                    /** @description As the provider names it, for example credits. */
+                    unit: string;
+                };
                 /** @enum {unknown} */
                 ThreadStatus: "open" | "answered" | "blocked" | "closed" | "withdrawn" | "superseded";
                 AgentStatus: {
@@ -3237,6 +3348,12 @@ export interface components {
                     exit_code: number | null;
                     /** @description The only login or key this run was given. Absent in runs before 0.9.0. */
                     connection?: components["schemas"]["ConnectionRef"];
+                    /** @description As the CLI named it; until then, or when it does not, the chosen one. Absent in runs before 0.11.0. */
+                    model?: string | null;
+                    /** @description Absent in runs before 0.11.0. */
+                    effort?: string | null;
+                    /** @description null until the run ended, and when nothing was reported. Absent in runs before 0.11.0. */
+                    usage?: components["schemas"]["TokenUsage"] | null;
                 };
                 StartedRun: components["schemas"]["Run"] & {
                     /** @constant */
@@ -5235,6 +5352,29 @@ export interface operations {
                         next_cursor: components["schemas"]["NullableCursor"];
                         sources: components["schemas"]["LogView"][];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getUsage: {
+        parameters: {
+            query?: {
+                period?: components["schemas"]["UsagePeriod"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The items by project, connection and model. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageReport"];
                 };
             };
             default: components["responses"]["Error"];

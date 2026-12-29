@@ -12,6 +12,7 @@ from pydantic import (
     ConfigDict,
     Field,
     RootModel,
+    confloat,
     conint,
     constr,
 )
@@ -322,24 +323,6 @@ class ConnectionRef(BaseModel):
     kind: Kind3
 
 
-class Run(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    run_id: Id
-    delivery_id: Id
-    agent_id: Id
-    session_generation: conint(ge=1)
-    state: State4
-    started_at: Timestamp
-    finished_at: Timestamp | None
-    exit_code: int | None
-    connection: ConnectionRef | None = Field(
-        None,
-        description='The only login or key this run was given. Absent in runs before 0.9.0.',
-    )
-
-
 class ThreadRef(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -356,6 +339,16 @@ class ThreadStatus(Enum):
     closed = 'closed'
     withdrawn = 'withdrawn'
     superseded = 'superseded'
+
+
+class Charge(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    amount: confloat(ge=0.0)
+    unit: constr(min_length=1, max_length=20) = Field(
+        ..., description='As the provider names it, for example credits.'
+    )
 
 
 class EventCursor(RootModel[Cursor]):
@@ -513,17 +506,6 @@ class State9(StrEnum):
     done = 'done'
     stopped = 'stopped'
     failed = 'failed'
-
-
-class Usage(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    input_tokens: conint(ge=0) | None = Field(
-        ...,
-        description='Of all requests of this answer, including text the provider had cached.',
-    )
-    output_tokens: conint(ge=0) | None
 
 
 class Reason1(BaseModel):
@@ -877,6 +859,31 @@ class ChangedProjectNote(BaseModel):
     kind: NoteKind
     text: NoteText
     active: bool
+
+
+class UsagePeriod(StrEnum):
+    today = 'today'
+    week = 'week'
+
+
+class QuotaWindow(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    name: constr(min_length=1, max_length=60) = Field(
+        ..., description='As the CLI names it, such as five_hour or seven_day.'
+    )
+    used_percent: confloat(ge=0.0)
+    resets_at: Timestamp | None
+
+
+class Quota(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    connection: ConnectionRef
+    windows: list[QuotaWindow] = Field(..., min_length=1)
+    seen_at: Timestamp
 
 
 class ThreadAcceptance(BaseModel):
@@ -1270,11 +1277,6 @@ class Delivery(BaseModel):
     status_url: constr(pattern=r'^/api/v1/projects/[^/]+/calls/[^/]+$')
 
 
-class FinishedRun(Run):
-    state: State2
-    finished_at: Timestamp
-
-
 class InboxChanged(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1295,12 +1297,6 @@ class QueuedDelivery(Delivery):
     state: Literal['queued']
 
 
-class StartedRun(Run):
-    state: Literal['running']
-    finished_at: Timestamp | None
-    exit_code: int
-
-
 class ThreadChanged(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1309,6 +1305,24 @@ class ThreadChanged(BaseModel):
     revision: Revision
     change: Change1
     status: ThreadStatus | None
+
+
+class TokenUsage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    input_tokens: conint(ge=0) | None = Field(
+        ...,
+        description="Everything the model read in all requests, including the part that came from the provider's cache.",
+    )
+    cached_input_tokens: conint(ge=0) | None = Field(
+        None,
+        description="The part of input_tokens that came from the provider's cache. Absent before 0.11.0.",
+    )
+    output_tokens: conint(ge=0) | None = Field(
+        ..., description='Everything the model wrote, including its thinking.'
+    )
+    charge: Charge | None = Field(None, description='Only when the provider names it.')
 
 
 class Agent1(BaseModel):
@@ -1480,7 +1494,7 @@ class ChatMessage(BaseModel):
         description='The model that answered as the provider named it; until then the chosen one.',
     )
     effort: constr(max_length=40) | None
-    usage: Usage | None
+    usage: TokenUsage | None
     reason: Reason1 | None = Field(
         ..., description='Why an answer failed or is not complete.'
     )
@@ -1820,6 +1834,60 @@ class ProjectNoteList(BaseModel):
     items: list[ProjectNote]
     max_notes: int
     max_characters: int = Field(..., description='Per note.')
+
+
+class UsageItem(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    project_id: Id
+    project_name: str
+    connection: ConnectionRef | None = Field(
+        ..., description='null for a run from before connections were noted.'
+    )
+    model: constr(max_length=200) | None = Field(
+        ..., description='null for a run from before models were noted.'
+    )
+    runs: conint(ge=0) = Field(..., description='Agent runs, however they ended.')
+    chat_turns: conint(ge=0) = Field(
+        ..., description='Questions in a chat with their answers, however those ended.'
+    )
+    running: conint(ge=0) = Field(
+        ..., description='How many of both still work. Their numbers follow at the end.'
+    )
+    complete: conint(ge=0) = Field(
+        ...,
+        description='How many of both ended well and reported their tokens. If it is less than runs and chat_turns together, the sums below are partial.',
+    )
+    input_tokens: conint(ge=0) | None = Field(
+        ...,
+        description='With the part from the cache. null, not 0, when none of them reported it.',
+    )
+    cached_input_tokens: conint(ge=0) | None
+    cached_reported: conint(ge=0) = Field(
+        ..., description='How many of both named the part from the cache.'
+    )
+    output_tokens: conint(ge=0) | None
+    charges: list[Charge] = Field(
+        ...,
+        description='What the providers named, one sum for each unit. Empty when nobody named one.',
+    )
+    charged: conint(ge=0) = Field(
+        ..., description='How many of both came with a charge.'
+    )
+
+
+class UsageReport(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    period: UsagePeriod
+    since: Timestamp
+    items: list[UsageItem]
+    quotas: list[Quota] = Field(
+        ...,
+        description='Only connections whose CLI names them, without a question from MAS.',
+    )
 
 
 class AttentionItem(BaseModel):
@@ -2182,6 +2250,35 @@ class Agent(BaseModel):
     )
 
 
+class Run(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    run_id: Id
+    delivery_id: Id
+    agent_id: Id
+    session_generation: conint(ge=1)
+    state: State4
+    started_at: Timestamp
+    finished_at: Timestamp | None
+    exit_code: int | None
+    connection: ConnectionRef | None = Field(
+        None,
+        description='The only login or key this run was given. Absent in runs before 0.9.0.',
+    )
+    model: constr(max_length=200) | None = Field(
+        None,
+        description='As the CLI named it; until then, or when it does not, the chosen one. Absent in runs before 0.11.0.',
+    )
+    effort: constr(max_length=40) | None = Field(
+        None, description='Absent in runs before 0.11.0.'
+    )
+    usage: TokenUsage | None = Field(
+        None,
+        description='null until the run ended, and when nothing was reported. Absent in runs before 0.11.0.',
+    )
+
+
 class Capabilities(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -2227,6 +2324,17 @@ class AgentMcpServers(BaseModel):
         extra='forbid',
     )
     items: list[AgentMcpServer]
+
+
+class FinishedRun(Run):
+    state: State2
+    finished_at: Timestamp
+
+
+class StartedRun(Run):
+    state: Literal['running']
+    finished_at: Timestamp | None
+    exit_code: int
 
 
 class ProjectRecord(BaseModel):
@@ -2533,48 +2641,7 @@ class SchemaModel1(BaseModel):
     )
 
 
-class PayloadModel2(Run):
-    state: Literal['running']
-    finished_at: Timestamp | None
-    exit_code: int
-
-
-class SchemaModel2(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schema_version: Literal[1]
-    event_id: Cursor
-    project_id: Id
-    type: Literal['run.started']
-    occurred_at: Timestamp
-    entity_id: constr(min_length=1, max_length=200)
-    revision: Revision
-    correlation_id: Id
-    payload: PayloadModel2
-
-
-class PayloadModel3(Run):
-    state: StateModel2
-    finished_at: Timestamp
-
-
-class SchemaModel3(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schema_version: Literal[1]
-    event_id: Cursor
-    project_id: Id
-    type: Literal['run.finished']
-    occurred_at: Timestamp
-    entity_id: constr(min_length=1, max_length=200)
-    revision: Revision
-    correlation_id: Id
-    payload: PayloadModel3
-
-
-class PayloadModel4(BaseModel):
+class PayloadModel2(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -2584,7 +2651,7 @@ class PayloadModel4(BaseModel):
     status: ThreadStatus | None
 
 
-class SchemaModel4(BaseModel):
+class SchemaModel2(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -2596,17 +2663,17 @@ class SchemaModel4(BaseModel):
     entity_id: constr(min_length=1, max_length=200)
     revision: Revision
     correlation_id: Id
-    payload: PayloadModel4
+    payload: PayloadModel2
 
 
-class PayloadModel5(BaseModel):
+class PayloadModel3(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
     thread_ref: ThreadRef
 
 
-class SchemaModel5(BaseModel):
+class SchemaModel3(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -2618,13 +2685,13 @@ class SchemaModel5(BaseModel):
     entity_id: constr(min_length=1, max_length=200)
     revision: Revision
     correlation_id: Id
-    payload: PayloadModel5 = Field(
+    payload: PayloadModel3 = Field(
         ...,
         description='Invalidation: refetch inbox; no duplicate authoritative answer text.',
     )
 
 
-class PayloadModel6(BaseModel):
+class PayloadModel4(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -2634,7 +2701,7 @@ class PayloadModel6(BaseModel):
     snapshot_url: constr(pattern=r'^/api/v1/projects/[^/]+$')
 
 
-class SchemaModel6(BaseModel):
+class SchemaModel4(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -2646,17 +2713,17 @@ class SchemaModel6(BaseModel):
     entity_id: constr(min_length=1, max_length=200)
     revision: Revision
     correlation_id: Id
-    payload: PayloadModel6 = Field(
+    payload: PayloadModel4 = Field(
         ...,
         description='Reconnect from a fresh project event_cursor after refetching visible resources; do not apply this frame as a domain update.',
     )
 
 
-class PayloadModel7(Delivery):
+class PayloadModel5(Delivery):
     state: Literal['queued']
 
 
-class SchemaModel7(BaseModel):
+class SchemaModel5(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -2668,6 +2735,47 @@ class SchemaModel7(BaseModel):
     entity_id: constr(min_length=1, max_length=200)
     revision: Revision
     correlation_id: Id
+    payload: PayloadModel5
+
+
+class PayloadModel6(Run):
+    state: Literal['running']
+    finished_at: Timestamp | None
+    exit_code: int
+
+
+class SchemaModel6(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    schema_version: Literal[1]
+    event_id: Cursor
+    project_id: Id
+    type: Literal['run.started']
+    occurred_at: Timestamp
+    entity_id: constr(min_length=1, max_length=200)
+    revision: Revision
+    correlation_id: Id
+    payload: PayloadModel6
+
+
+class PayloadModel7(Run):
+    state: StateModel2
+    finished_at: Timestamp
+
+
+class SchemaModel7(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    schema_version: Literal[1]
+    event_id: Cursor
+    project_id: Id
+    type: Literal['run.finished']
+    occurred_at: Timestamp
+    entity_id: constr(min_length=1, max_length=200)
+    revision: Revision
+    correlation_id: Id
     payload: PayloadModel7
 
 
@@ -2675,25 +2783,25 @@ class SchemaModel8(
     RootModel[
         Schema
         | SchemaModel
-        | SchemaModel7
+        | SchemaModel5
         | SchemaModel1
+        | SchemaModel6
+        | SchemaModel7
         | SchemaModel2
         | SchemaModel3
         | SchemaModel4
-        | SchemaModel5
-        | SchemaModel6
     ]
 ):
     root: (
         Schema
         | SchemaModel
-        | SchemaModel7
+        | SchemaModel5
         | SchemaModel1
+        | SchemaModel6
+        | SchemaModel7
         | SchemaModel2
         | SchemaModel3
         | SchemaModel4
-        | SchemaModel5
-        | SchemaModel6
     ) = Field(
         ...,
         description='One JSON data value in the project SSE stream. SSE id equals event_id and event equals type. Domain events are durable; reset is a stream-control frame. Heartbeats are SSE comments, not JSON events.',

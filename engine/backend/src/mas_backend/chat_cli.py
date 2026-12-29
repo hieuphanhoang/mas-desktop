@@ -91,10 +91,6 @@ class Claude(Reader):
             self.complete = event.get("subtype") == "success" and not event.get("is_error")
             if not self.complete:
                 self.problem = event.get("result") or "; ".join(event.get("errors") or []) or event.get("subtype")
-            usage = event.get("usage") or {}
-            read = [usage.get(name) for name in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
-            if usage:
-                self.answer.used(sum(filter(None, read)), usage.get("output_tokens"))
             for denial in event.get("permission_denials") or []:
                 self.end(denial.get("tool_use_id"), True)
 
@@ -134,9 +130,6 @@ class Codex(Reader):
             self.item(event["item"], kind == "item.completed")
         elif kind == "turn.completed":
             self.complete = True
-            usage = event.get("usage") or {}
-            if usage:
-                self.answer.used(usage.get("input_tokens"), usage.get("output_tokens"))
         elif kind == "turn.failed":
             self.problem = (event.get("error") or {}).get("message")
         elif kind == "error":  # also "Reconnecting... 1/5", after which it goes on
@@ -182,10 +175,6 @@ class Agy(Reader):
                 self.step(ident, step, ", ".join(places) if places and step != "command" else update.get("title") or str(update.get("name")))
             if state in ("completed", "failed"):
                 self.end(ident, state == "failed" and DENIED.search(str(update.get("rawOutput") or update.get("content"))))
-        elif kind == "usage_update":
-            usage = ((update.get("_meta") or {}).get("antigravity") or {}).get("turnUsage")
-            if usage:
-                self.answer.used(usage.get("inputTokens"), usage.get("outputTokens"))
 
 
 READERS = dict(claude=Claude, codex=Codex, agy=Agy)
@@ -200,17 +189,18 @@ def conversation(instructions, turns):
     return f"{instructions}\n\nThe conversation so far:\n\n{told}\n\nTHE NEW QUESTION:\n{question}"
 
 
-async def ask_cli(adapter, request, instructions, turns, answer):
-    """Go on in the CLI's own session, or start one with the conversation as text. Returns the ID of the session."""
+async def ask_cli(adapter, request, instructions, turns, answer, settle):
+    """Go on in the CLI's own session, or start one with the conversation as text. Returns the ID of the session.
+    settle(request, outcome) tells what the answer used."""
     if request.session_id:
         try:
-            return await run(adapter, request, turns[-1][1], answer)
+            return await run(adapter, request, turns[-1][1], answer, settle)
         except SessionGone:
             request.session_id = None
-    return await run(adapter, request, conversation(instructions, turns), answer)
+    return await run(adapter, request, conversation(instructions, turns), answer, settle)
 
 
-async def run(adapter, request, prompt, answer):
+async def run(adapter, request, prompt, answer, settle):
     reader, errors = READERS[adapter.harness](answer, request.cwd), []
 
     def follow(event):
@@ -225,6 +215,7 @@ async def run(adapter, request, prompt, answer):
 
     outcome = await adapter.run(request, prompt=prompt, timeout=ANSWER_SECONDS, cancelled=lambda: False,
                                 on_session=lambda _: None, on_output=output, on_event=follow)
+    answer.used(settle(request, outcome))
     if outcome.login:
         answer.signed_in(outcome.login)
     if outcome.cancelled:
