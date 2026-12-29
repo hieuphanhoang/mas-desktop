@@ -34,7 +34,7 @@ export function SaveTemplate({ suggested, team, renamed, onClose }: {
       </label>
       <ul className="muted small">
         <li><strong>Kept:</strong> roles, levels, who may call whom, the lead, models, effort, the name of each connection, and folders inside this project.</li>
-        <li><strong>Not kept:</strong> keys, sessions, conversations, permissions, MCP servers, folders outside this project, and what you changed in the instruction files.</li>
+        <li><strong>Not kept:</strong> keys, sessions, conversations, notes, scheduled requests, permissions, MCP servers, folders outside this project, and what you changed in the instruction files.</li>
       </ul>
       <ErrorNote error={save.error} />
       <div className="row">

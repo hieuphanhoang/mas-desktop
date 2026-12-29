@@ -251,15 +251,18 @@ def test_one_scan_serves_many_searches(client, root, monkeypatch):
     make(root, *(f"d{i}/file{i}.txt" for i in range(6)))
     scans, scan = [], files.scan
     monkeypatch.setattr(files, "scan", lambda folder: (scans.append(folder), scan(folder))[1])
-    monkeypatch.setattr(files, "INDEX_SECONDS", 0.05)
+    monkeypatch.setattr(files, "INDEX_SECONDS", 2)  # time for three searches, also on a busy computer
     monkeypatch.setattr(files, "MAX_SEARCHED", 4)
     for query in ("f", "fi", "file"):
         found = get(client, "find", q=query)
         assert found["truncated"] and len(found["items"]) == 4
     assert scans == [root]
     make(root, "added.txt")
-    time.sleep(0.1)
-    assert get(client, "find", q="added")["items"] == ["added.txt"]
+    end = time.monotonic() + 20
+    while not get(client, "find", q="added")["items"]:
+        assert time.monotonic() < end
+        time.sleep(0.1)
+    assert len(scans) == 2
 
 
 def test_a_hostile_query_is_quick(root):

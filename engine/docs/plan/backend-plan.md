@@ -451,6 +451,9 @@ project JSON. Missing invocation mode defaults to independent.
 
 ## 8. Rituals, CLI and distribution
 
+MAS Desktop 0.2.0 has scheduled requests instead of the rituals below: see *Schedules* in
+[the contract](../contract/README.md). `Ritual` stays reserved and unused.
+
 Rituals are durable occurrences that enqueue ordinary calls; the scheduler does
 not write plans or make agent decisions. Kickoff is once per project occurrence,
 weekly reviews have explicit timezone, and manual reruns require a new occurrence

@@ -4,10 +4,10 @@ A Windows desktop app built on MAS, whose engine and pages are part of this repo
 
 | | |
 |---|---|
-| Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and merged into `main` of `mas/` on 2026-12-27. Phases 2 and 3 are done, 2026-12-27: chat and connections ([test](tests/live-chat.mjs)) and MCP servers ([test](tests/live-servers.mjs)) are proven with your subscriptions in the running app. Phase 4 is done, 2026-12-28: install, use, upgrade and uninstall pass on a clean Windows, in Windows Sandbox ([test](tests/sandbox.mjs)). |
+| Status | Approved by the Owner, 2026-12-25. Phase 0 ([results](docs/phase-0-results.md)) and Phase 1 are done, 2026-12-25. Phase 1 is proven in the running app ([tests](tests/workspace.test.mjs), [with a real agent](tests/live-agent.mjs)) and merged into `main` of `mas/` on 2026-12-27. Phases 2 and 3 are done, 2026-12-27: chat and connections ([test](tests/live-chat.mjs)) and MCP servers ([test](tests/live-servers.mjs)) are proven with your subscriptions in the running app. Phase 4 is done, 2026-12-28: install, use, upgrade and uninstall pass on a clean Windows, in Windows Sandbox ([test](tests/sandbox.mjs)). Version 0.2.0 with [seven features for daily work](#version-020---seven-features-for-daily-work) is done, 2026-12-29: each one passes its check in the running app ([test](tests/features.test.mjs)), and an installed 0.1.2 was upgraded with its data in Windows Sandbox. |
 | Agreed by | Claude Opus 5.6, Codex GPT-6.3 Astra, agy Gemini 4 Carbon (see [section 9](#9-how-the-three-reviewers-agreed)) |
 | Who builds it | Claude only for now. Codex and agy join as builders later, when the Owner says so |
-| Next step | The Owner tries the app. A chat with a real Google API key works ([test](tests/live-chat.mjs)); keys of Anthropic and OpenAI are untested, because they cost money. Phase 5 only when the Owner decides it |
+| Next step | The Owner reviews version 0.2.0 and decides whether it is published. A chat with a real Google API key works ([test](tests/live-chat.mjs)); keys of Anthropic and OpenAI are untested, because they cost money. Phase 5 only when the Owner decides it |
 
 Where this plan or its results name `mas/`, that code is now in `engine/` (since 2026-12-28).
 
@@ -99,7 +99,7 @@ These tests need a few short model runs on your subscriptions. You approve those
 
 ### Phase 1 - Desktop window and Workspace
 
-- **Window:** one instance, tray icon, native folder picker. Closing hides the window while agents run. Quit lists running work, asks, then stops it cleanly.
+- **Window:** one instance, tray icon, native folder picker. Closing hides the window while agents run, since version 0.2.0 also while a scheduled request is enabled. Quit lists running work, asks, then stops it cleanly.
 - **First start:** choose *use the existing MAS data*, *move it*, or *start fresh*. This happens before the engine starts, because an engine that has already started blocks the move.
 - **Folders:** open or import several folders; tree loaded one level at a time; build output and `node_modules` hidden by default; find a file by name (Ctrl+P).
 - **Viewer:** C/C++ highlighting, line numbers, search in file, tabs. Files up to 5 MiB; larger or binary files show a notice.
@@ -145,6 +145,22 @@ These tests need a few short model runs on your subscriptions. You approve those
 - Finds your CLIs when started from the Start menu; uninstall keeps your data; database backup before every upgrade.
 
 *Done when:* install, upgrade and uninstall pass on a clean Windows. (Passed on 2026-12-28 in Windows Sandbox, Windows 11 build 26100.)
+
+### Version 0.2.0 - Seven features for daily work
+
+You set up a team once, give it recurring work, and read the results in the Inbox and in Threads. All seven are released together. They were built in this order, because the later ones use the earlier ones:
+
+| Feature | What it adds | Its check |
+|---|---|---|
+| Needs attention, and a lead | The Inbox lists work that stopped in any project. Each project has a lead, who gets your requests | With the reviewer first in the team, a request waits once for the busy lead. A missing reply is one entry with a link to its run |
+| Task summaries | A thread shows its request, latest reply, linked changes, tests, review and your decision together | A bare "done" leaves tests, review and your decision open |
+| Team templates | A team is saved without its project and used for other folders | A test folder that the new project does not have is named before the launch, and nothing leads back to the old folder |
+| Project notes | Decisions, constraints and testing instructions that every run in a project gets | A pinned decision is still there after a restart, and a second project with the same team does not have it |
+| Usage | Runs, chat turns, reported tokens and charges by project, connection and model | A chat with tokens and a run without are both counted. The total is marked as partial, the charge as unavailable |
+| Recommendation | **Recommend** beside the choice of a model, by rules on this computer | A review without a fitting connection is explained, and nothing is started or sent |
+| Scheduled requests | MAS sends a request to the lead every day or every week, while it runs | A planned time gives one request, also after a restart. A time without MAS is only told |
+
+*Done when:* every check passes as a test in the running app, with simulated agents, and an installed 0.1.2 can be upgraded with its data. (Passed on 2026-12-29, the upgrade in Windows Sandbox, Windows 11 build 26100.)
 
 ### Phase 5 - Public release (only when you decide)
 
@@ -195,7 +211,7 @@ Sources: [Anthropic legal](https://code.claude.com/docs/en/legal-and-compliance)
 - Start options for every run, also when no server is chosen, because they protect the login too: [start commands](docs/phase-0/logins-and-mcp.md#start-commands-mas-must-use). In short: Claude `--strict-mcp-config --mcp-config --setting-sources user`; Codex `--ignore-user-config --disable apps --disable plugins` with `windows.sandbox` passed again; opencode its config content with the project's config switched off; agy the ACP `session/new` list. MAS tests each installed version of `claude`, `codex` and `opencode` itself, without a model, in a folder full of traps (`mas check-clis`); a version that fails is not started.
 - The project's `AGENTS.md` is handed to Claude and opencode explicitly, because these options also switch off their own reading of it.
 - Login check just before each run: Claude's `initialize` answer before the prompt is sent; `codex login status` after removing `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN`; `opencode auth list` in the run's environment; `agy usage --json` with the run's config folder. The CLIs' status commands are not enough on their own.
-- Codex runs use `--no-subagents`; the setting `features.multi_agent=false` that MAS passes today no longer removes the subagent tools.
+- Codex runs use `--no-subagents` at the start of a session. The session keeps it, and Codex 0.180 ends with an error when it is repeated. The setting `features.multi_agent=false` that MAS passes today no longer removes the subagent tools.
 - `agy`: ACP with `--process-per-session`. The fallback is `agy -p --no-server`, always with `agentMode` set to Default, because agy now starts in Auto mode and then runs commands without a rule. Extend the process inspector and session checks together with it.
 - `agy` gets a config folder that belongs to the app, and the plugins of the project's `.agents` folders are switched off by name before each run. Without both, it starts MCP servers nobody chose. If that is not possible, the run does not start.
 
@@ -270,3 +286,15 @@ Claude wrote the first draft. Codex and agy checked it against the code without 
 | 2026-12-28 | The key of a question whose answer was lost stays with its draft, not with the open pane | The same review: closed, opened again and sent again, the question was asked twice | `ChatPane.test.tsx` in `engine/` |
 | 2026-12-28 | After three checks without an answer, an open file says that its version on disk is unknown | The same review: a file that had grown past 5 MiB looked unchanged | `openFile.test.ts` in `engine/` |
 | 2026-12-29 | The Phase 0 test code (`spikes/`) and `prompt_request.md` are removed. The Phase 0 results are in `docs/` | The Owner asked for a clean project. The app never used them, and `mas check-clis` replaced the one script that was worth repeating | [Phase 0 results](docs/phase-0-results.md), Git tag `v0.1.2` |
+| 2026-12-29 | Version 0.2.0: seven features for daily work, in the order of section 5 and in one release | The Owner's proposal and task of this day | [features.test.mjs](tests/features.test.mjs) |
+| 2026-12-29 | The lead, notes, saved teams, your acceptance of a result and schedules are in the engine's database, not in the settings of the project | A change of the settings makes waiting requests fail, and opening a folder must write nothing into it | `test_attention.py`, `test_notes.py`, `test_schedules.py` in `engine/` |
+| 2026-12-29 | Quick Task can also give a team to a folder that is already open in the Workspace. It shows and sets the connection, effort and role of each agent | A saved team should fit any folder, and a connection that is missing on this computer must be chosen before the launch | `test_templates.py`, `Templates.test.tsx` in `engine/` |
+| 2026-12-29 | When the first page does not load, the app tries again and then asks | A busy PC once left an empty window | [app.test.mjs](tests/app.test.mjs) |
+| 2026-12-29 | Codex gets `--no-subagents` only at the start of a session, and the free check of a CLI version also continues a session | With Codex 0.180 no agent of 0.1.2 could go on with its session. The check had only started one | `test_closed_runs.py`, `test_closed_check.py` in `engine/` |
+| 2026-12-29 | A project holds at most 12 notes of 600 characters, each with a switch | Every run of every agent gets them, so a long list would cost quota each time | `test_notes.py` in `engine/` |
+| 2026-12-29 | Usage is a tab of the Connections page. It counts what the programs and providers report, in one way for all, and leaves out older chat counts of Codex and agy. Charges come only from a provider that names them (OpenRouter), a quota only from a program that says it by itself (Claude Code) | Each program counts in another way, and 0.1.2 showed wrong numbers for these chats. A guessed price or quota would be worse than "Unavailable" | `test_usage.py` in `engine/` |
+| 2026-12-29 | **Recommend** uses fixed rules and the list of models that a program offers. It never chooses an API key or opencode by itself | Model names in the rules would soon be old, and a provider bills each use of a key | `recommend.test.ts` in `engine/` |
+| 2026-12-29 | Schedules are in the database. `Ritual` in `project.schema.json` stays reserved and unused | It is a part of the settings, so a new time would make waiting requests fail. Old projects stay valid | `test_schedules.py` in `engine/` |
+| 2026-12-29 | A scheduled request always goes to the lead. Each planned time is settled by one record, stored in one step with its request. MAS sends nothing more than a minute late and never makes up for a missed time by itself. When the lead, the team, a model, a connection, the notes or the time zone changes, nothing is sent until you check it again | It spends quota while nobody watches, and the protection against repeated requests ends after 7 days | `test_schedules.py` in `engine/`, [features.test.mjs](tests/features.test.mjs) |
+| 2026-12-29 | While a scheduled request is enabled, closing the window leaves the app in the tray. Every quit, also for an update, names the next one | Closing the window ended the app, so a schedule would have done nothing without a word | [features.test.mjs](tests/features.test.mjs) |
+| 2026-12-29 | A thread that was written in the hour that a clock change repeats can be read, and a request that is written but cannot be queued no longer blocks its log | The review of the schedules found both. In 0.1.2 each of them stopped all later messages to that log | `test_schedules.py` in `engine/` |

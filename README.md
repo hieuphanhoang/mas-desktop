@@ -99,11 +99,13 @@ powershell -ExecutionPolicy Bypass -File scripts\make-shortcut.ps1
 
 - **Workspace** is the first page: open a folder, find a file with Ctrl+P, read and edit it. Ctrl+S saves only while the file on disk is still the version you opened. If an agent changed it meanwhile, the app shows both versions and you choose. The [engine's guide](engine/README.md) (section 9) has the details.
 - **Chat** (Ctrl+J, or Ctrl+L to add the selected lines) asks a model about the opened folder, through your Claude, ChatGPT or Google sign-in or an API key. It can read the folder but not change it. Each answer says which connection gave it.
-- **Connections** holds the sign-ins and API keys, **MCP servers** the extra tools that you approve and give to single agents.
+- **Teams.** **Quick Task** on the **Projects** page sets up a team for a folder, also one that you saved from another project. The page of a project holds its lead, who gets your requests, the notes that every run gets, and requests that MAS sends by itself every day or every week. The [engine's guide](engine/README.md) (sections 4 and 6) has the details.
+- **Inbox** holds the questions of your agents and, under **Needs attention**, the work that stopped.
+- **Connections** holds the sign-ins and API keys, and under **Usage** what agents and chats used. **MCP servers** holds the extra tools that you approve and give to single agents.
 - **Folders of others.** Opening a folder runs nothing, and an agent that starts in it does not start the servers, hooks or plugins that the folder brings along. An agent that may run commands can still decide to run a program from the folder.
 - **After an update of a CLI** the app first tests the new version, for free and in up to a minute. Agents and chats wait for it.
-- **Closing the window** ends the app, unless agents are working. Then it goes on in the tray; open or quit it with the tray icon.
-- **Quit** lists the running work and lets you wait for it or stop it. Waiting tasks stay in their queues. Terminals you opened stay open.
+- **Closing the window** ends the app, unless agents are working or a scheduled request is enabled. Then it goes on in the tray; open or quit it with the tray icon.
+- **Quit** lists the running work and lets you wait for it or stop it. Waiting tasks stay in their queues. Terminals you opened stay open. It also names the next scheduled request, because MAS sends it only while the app runs. The app does not start with Windows, and a time that passed without it is shown in the Inbox and never made up for by itself.
 - **MAS already runs with the same data** (started with `mas web`): the app never joins it. It offers to stop it after its runs, or to go on in the browser.
 
 ## Where things are
@@ -129,7 +131,7 @@ To choose the data folder again, quit the app and remove `stateDir` from `settin
 | [engine/](engine/README.md) | The MAS engine: Python service (`backend/`), all pages including the Workspace (`frontend/`) and the API contract (`docs/contract/`) |
 | [docs/](docs/) | The results of Phase 0. Its test code is in the Git tag `v0.1.2`, in `spikes/`. |
 
-`npm test` compiles the app and runs its tests in about a minute. They start the real app, off screen, with made-up data and simulated agents. The engine has its own tests: `uv run --project engine/backend pytest engine/backend` and `npm --prefix engine/frontend test`. `MAS_DESKTOP_ENGINE` makes the app use the engine in another folder.
+`npm test` compiles the app and runs its tests in about three minutes. They start the real app, off screen, with made-up data and simulated agents. The engine has its own tests: `uv run --project engine/backend pytest engine/backend` and `npm --prefix engine/frontend test`. `MAS_DESKTOP_ENGINE` makes the app use the engine in another folder.
 
 `node tests/installed.mjs <older setup.exe> <newer setup.exe>` installs, uses, upgrades and removes a test build in about four minutes and leaves nothing behind. Make the two files with `packaging/build.py --name "MAS Desktop Test" --version 0.1.0 --out work\installer-test`, and again with a higher version. The app window appears on the screen meanwhile.
 

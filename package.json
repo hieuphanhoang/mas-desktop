@@ -2,7 +2,7 @@
   "name": "mas-desktop",
   "productName": "MAS Desktop",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Desktop window for MAS (multi-agent system)",
   "main": "dist/main.js",
   "engines": {

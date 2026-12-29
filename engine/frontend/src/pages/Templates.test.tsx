@@ -287,7 +287,7 @@ test("the editor saves the team as it is shown, and replaces a saved one only on
   click("Save as template");
   const form = within(screen.getByRole("form", { name: "Save as template" }));
   expect(form.getByLabelText("Name of the team")).toHaveValue("First project team");
-  expect(form.getByText(/keys, sessions, conversations, permissions/)).toBeInTheDocument();
+  expect(form.getByText(/keys, sessions, conversations, notes, scheduled requests, permissions/)).toBeInTheDocument();
   fireEvent.change(form.getByLabelText("Name of the team"), { target: { value: "Web team" } });
   fireEvent.click(form.getByRole("button", { name: "Save template" }));
   fireEvent.click(await form.findByRole("button", { name: "Replace the saved team" }));
