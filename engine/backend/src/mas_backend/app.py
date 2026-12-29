@@ -27,6 +27,7 @@ from .generated import Capabilities, FolderInspection, LocalRoot, Preview, Proje
 from .inspect import inspect_folder
 from .instance import MATCH_HEADER, PROBE_HEADER
 from .logs import Logs
+from .notes import install_note_routes
 from .scaffold import Scaffold
 from .store import Store
 from .suggest_roster import suggest_roster
@@ -386,6 +387,7 @@ def create_app(state_dir: Path, contract_dir: Path, static_dir: Path | None = No
     install_attention_routes(app, runtime, body, mutation)
     install_acceptance_routes(app, runtime, body, mutation)
     install_template_routes(app, runtime, validator, body, mutation)
+    install_note_routes(app, runtime, body, mutation)
     install_connection_routes(app, runtime, body, mutation, mutation_response)
     install_chat_routes(app, runtime, events, body, mutation_response)
     install_mcp_routes(app, runtime, body, mutation, mutation_response, settings_home)

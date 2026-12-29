@@ -8,6 +8,7 @@ import type {
   AgentConfig, Capabilities, Connection, ExistingRoster, FolderInspection, Preview, ProjectConfig, ProjectList, ProjectRecord, ProjectSummary, RosterSuggestion, SuggestRosterRequest, TemplateDraft,
 } from "../api/types";
 import { CodexNetworkGuard } from "../components/CodexNetworkGuard";
+import { RunNotes } from "../components/Notes";
 import { PreviewView } from "../components/PreviewView";
 import { Ready, SavedTeams, TemplateFit } from "../components/SavedTeams";
 import { ErrorNote, Pill, Sep } from "../components/ui";
@@ -17,6 +18,7 @@ import {
   canLead, connectionOf, connectionsToSave, draftFromPreset, isPlain, joinProject, leadAgent, loadLaunch, needsNewPreview, newLaunch, outcome, sameFolder, saveLaunch, type Launch,
 } from "../lib/quickTask";
 import { place } from "../lib/templates";
+import { byHand } from "../lib/wake";
 import { DeliveryState } from "./AgentsPage";
 
 const localTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -670,6 +672,7 @@ function RegisteredSteps({ projectId, launch, update, onRestart }: { projectId: 
             <label className="field"><span>Message to {lead.name}</span>
               <textarea name="first-task" rows={4} maxLength={65536} value={launch.task} disabled={launch.sending} onChange={(e) => update({ task: e.target.value })} />
             </label>
+            <RunNotes projectId={projectId} byHand={byHand(lead)} />
             <ErrorNote error={errorOf(4)} />
             {launch.sending && !message.isPending && <div className="note note--warn small">No answer arrived for this message. Checking repeats the identical request, which the service answers without writing it twice.</div>}
             <div className="row">

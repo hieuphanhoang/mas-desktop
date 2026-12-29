@@ -27,6 +27,10 @@ the team now ends as `failed` with `not_found`, also when its queue was paused, 
 only, and a preferred connection only by its name and ID. `POST /templates/{template_id}/draft` fits one to a folder
 and names every assignment that has no place there, instead of keeping it or pointing to the old project.
 
+*Notes.* `/projects/{project_id}/notes`: short decisions, constraints and testing instructions of the Owner. Every run
+gets the active ones as `project_notes`, a field of its own with date and source, so the request stays as it was
+written. They belong to one project; a template does not hold them.
+
 *Acceptance.* `GET` and `PUT .../threads/{thread_id}/acceptance`: the Owner's own decision about a result, apart
 from everything that agents write. It covers the comments that were there; a later comment makes it outdated.
 

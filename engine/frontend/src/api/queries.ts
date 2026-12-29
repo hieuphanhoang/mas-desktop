@@ -30,6 +30,7 @@ import type {
   LogIndex,
   LogList,
   MessageRequest,
+  NoteKind,
   OpenedFolder,
   OpenedSignIn,
   Preview,
@@ -37,6 +38,8 @@ import type {
   ProjectConfig,
   ProjectLead,
   ProjectList,
+  ProjectNote,
+  ProjectNoteList,
   ProjectRecord,
   ReplyReceipt,
   ReplyRequest,
@@ -77,6 +80,7 @@ export const keys = {
   inbox: ["inbox"] as const,
   attention: ["attention"] as const,
   lead: (id: string) => ["lead", id] as const,
+  notes: (id: string) => ["notes", id] as const,
   acceptance: (r: ThreadRef) => ["acceptance", r.project_id, r.log_id, r.thread_id] as const,
   output: (id: string, run: string, offset: string) => ["output", id, run, offset] as const,
   /** Prefix of every Git and file read of one folder: invalidate it to refresh a review. */
@@ -173,6 +177,10 @@ export const useAttention = () =>
 /** Who gets the Owner's requests in this project. */
 export const useLead = (id: string | undefined) =>
   useQuery({ queryKey: keys.lead(id ?? ""), enabled: !!id, queryFn: async () => (await get<ProjectLead>(`${p(id!)}/lead`)).data });
+
+/** What the Owner wants every agent of a project to know. */
+export const useNotes = (id: string | undefined) =>
+  useQuery({ queryKey: keys.notes(id ?? ""), enabled: !!id, queryFn: async () => (await get<ProjectNoteList>(`${p(id!)}/notes`)).data });
 
 const UNDER_WAY: Delivery["state"][] = ["queued", "dispatching", "running"];
 /** One request after it was sent, followed until it ends. */
@@ -357,6 +365,18 @@ export function useChooseLead(id: string) {
     mutationFn: async (v: { agent_id: string | null; key: string }) => (await put<ProjectLead>(`${p(id)}/lead`, { agent_id: v.agent_id }, { idempotencyKey: v.key })).data,
     onSuccess: (lead) => { qc.setQueryData(keys.lead(id), lead); void qc.invalidateQueries({ queryKey: keys.attention }); },
   });
+}
+
+/** Writes, changes and removes notes of a project. They count from the next run on. */
+export function useNoteActions(id: string) {
+  const qc = useQueryClient();
+  const onSettled = () => qc.invalidateQueries({ queryKey: keys.notes(id) });
+  const one = (note: string) => `${p(id)}/notes/${enc(note)}`;
+  return {
+    add: useMutation({ mutationFn: async ({ key, ...body }: { kind: NoteKind; text: string; source?: { log_id: string; thread_id: string; comment: number }; key: string }) => (await post<ProjectNote>(`${p(id)}/notes`, body, { idempotencyKey: key })).data, onSettled }),
+    change: useMutation({ mutationFn: async ({ key, note, ...body }: { note: string; kind: NoteKind; text: string; active: boolean; key: string }) => (await put<ProjectNote>(one(note), body, { idempotencyKey: key })).data, onSettled }),
+    remove: useMutation({ mutationFn: async (v: { note: string; key: string }) => (await del(one(v.note), { idempotencyKey: v.key })).data, onSettled }),
+  };
 }
 
 /** Hides an entry for as long as its problem lasts. An entry that is gone already is as good as hidden. */

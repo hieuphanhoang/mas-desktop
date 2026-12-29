@@ -8,12 +8,14 @@ import { resumeCommand } from "../lib/resume";
 import { callerLabel, runDuration } from "../lib/history";
 import { connectionName } from "../lib/connections";
 import { reasonText } from "../lib/reasons";
+import { byHand } from "../lib/wake";
 import { useTerminalReceipt } from "../lib/terminalReceipt";
 import { Markdown } from "../lib/markdown";
 import type { AgentStatus, AgentView, Delivery, ResumeWindowReceipt, ThreadRef, ThreadSummary } from "../api/types";
 import { useProjectEvents } from "../api/useProjectEvents";
 import { AgentConnection } from "../components/AgentConnection";
 import { AgentServers } from "../components/AgentServers";
+import { RunNotes } from "../components/Notes";
 import { ProjectPicker } from "../components/ProjectPicker";
 import { Button, Empty, ErrorNote, Lamp, Loading, Pill, Sep, Stat, fmtTime, lampKind } from "../components/ui";
 import { Glyph, Icon, type Harness } from "../components/icons";
@@ -479,6 +481,7 @@ function Drawer({ projectId, a, run, onClose, workingFolder }: { projectId: stri
               </div>
               {threadRef && <Conversation r={threadRef} />}
               <textarea className="chatbox" rows={5} aria-label={`Message to ${a.config.name}`} value={text} onChange={(e) => setText(e.target.value)} required placeholder="Your words are written verbatim into the thread and become the agent's next turn (queued if busy)." />
+              <RunNotes projectId={projectId} byHand={byHand(a.config)} />
               <ErrorNote error={act.message.error} />
               <div className="row"><Button variant="primary" disabled={act.message.isPending || !effectiveLog}><Icon name="chat" size={15} />Send</Button></div>
             </>
@@ -536,6 +539,7 @@ function CallForm({ projectId, a, onSent }: { projectId: string; a: AgentView; o
         <label className="field"><span>Brief file (folder:path)</span><input value={brief} onChange={(e) => setBrief(e.target.value)} required placeholder={`${a.config.cwd_folder_id}:.agents/briefs/task.md`} /></label>
       )}
       <label className="field"><span>Note (one sentence, optional)</span><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={4000} /></label>
+      <RunNotes projectId={projectId} byHand={byHand(a.config)} />
       <ErrorNote error={act.call.error} />
       <div className="row"><button className="btn btn--primary" disabled={act.call.isPending}>Call {a.config.name}</button></div>
     </form>

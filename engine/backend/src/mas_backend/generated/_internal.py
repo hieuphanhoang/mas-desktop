@@ -843,6 +843,41 @@ class Problem(Enum):
     NoneType_None = None
 
 
+class NoteKind(StrEnum):
+    decision = 'decision'
+    constraint = 'constraint'
+    testing = 'testing'
+    note = 'note'
+
+
+class NoteText(RootModel[constr(min_length=1, max_length=600)]):
+    root: constr(min_length=1, max_length=600)
+
+
+class NoteSource(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    thread_ref: ThreadRef
+    comment: conint(ge=1) = Field(
+        ..., description='1 is the first comment of the thread.'
+    )
+    name: str = Field(..., description='Who signed the comment.')
+    time: constr(pattern=r'^\d\d-\d\d \d\d:\d\d$') = Field(
+        ...,
+        description='Day, month and time as the thread has them, for example 29-12 14:05. It has no year.',
+    )
+
+
+class ChangedProjectNote(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: NoteKind
+    text: NoteText
+    active: bool
+
+
 class ThreadAcceptance(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1740,6 +1775,50 @@ class ProjectLead(BaseModel):
     problem: constr(max_length=2000) | None = Field(
         ..., description='Why the chosen lead cannot be used any more.'
     )
+
+
+class ProjectNote(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    note_id: Id
+    kind: NoteKind
+    text: NoteText
+    active: bool = Field(
+        ..., description='False while the Owner keeps it from the agents.'
+    )
+    source: NoteSource | None = Field(
+        ..., description='Null when the Owner wrote it here.'
+    )
+    created_at: Timestamp
+    updated_at: Timestamp
+
+
+class Source1(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    log_id: Id
+    thread_id: constr(pattern=r'^(AGENT|ASK)-[0-9]{3,}$')
+    comment: conint(ge=1)
+
+
+class NewProjectNote(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: NoteKind
+    text: NoteText
+    source: Source1 | None = None
+
+
+class ProjectNoteList(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    items: list[ProjectNote]
+    max_notes: int
+    max_characters: int = Field(..., description='Per note.')
 
 
 class AttentionItem(BaseModel):

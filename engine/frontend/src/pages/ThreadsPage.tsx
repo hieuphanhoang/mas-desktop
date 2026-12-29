@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useLogIndex, useLogs, useThread } from "../api/queries";
 import { threadKey, type HistoryRow, type IndexSection, type ThreadRef, type ThreadSummary } from "../api/types";
 import { Markdown } from "../lib/markdown";
 import { splitThread } from "../lib/threadSummary";
+import { PinComment } from "../components/Notes";
 import { ProjectPicker } from "../components/ProjectPicker";
 import { ThreadSummaryPanel } from "../components/ThreadSummary";
 import { Empty, ErrorNote, FreshnessNote, Loading, StatusPill, fmtTime } from "../components/ui";
@@ -90,18 +91,25 @@ function History({ rows }: { rows: HistoryRow[] }) {
   );
 }
 
+function show(n: number) {
+  const comment = document.getElementById(`comment-${n}`);
+  comment?.scrollIntoView?.({ block: "start" });
+  comment?.focus({ preventScroll: true });
+}
+
 export function ThreadView({ r }: { r: ThreadRef }) {
   const q = useThread(r, true);
   const markdown = q.data?.markdown ?? "";
   const { head, comments, hidden } = useMemo(() => splitThread(markdown), [markdown]);
+  // A note links to the comment that it is from.
+  const { hash } = useLocation(), ready = !!q.data;
+  useEffect(() => {
+    const n = /^#comment-(\d+)$/.exec(hash)?.[1];
+    if (ready && n) show(Number(n));
+  }, [ready, hash]);
   if (q.isLoading) return <Loading />;
   if (!q.data) return <ErrorNote error={q.error} />;
   const m = q.data.metadata;
-  const show = (n: number) => {
-    const comment = document.getElementById(`comment-${n}`);
-    comment?.scrollIntoView?.({ block: "start" });
-    comment?.focus({ preventScroll: true });
-  };
   return (
     <article>
       <div className="row row--between">
@@ -115,7 +123,7 @@ export function ThreadView({ r }: { r: ThreadRef }) {
       <Markdown source={head} />
       {comments.map((c) => (
         <section key={c.n} id={`comment-${c.n}`} className="comment" tabIndex={-1} aria-label={`Comment ${c.n} by ${c.name}`}>
-          <Markdown source={c.source} />
+          <PinComment r={r} comment={c}><Markdown source={c.source.replace(/\n\s*-{3,}\s*$/, "")} /></PinComment>
         </section>
       ))}
     </article>

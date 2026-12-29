@@ -1,4 +1,7 @@
-import type { AgentView, ProjectRecord } from "../api/types";
+import type { AgentConfig, AgentView, ProjectRecord } from "../api/types";
+
+/** The name of an agent that the Owner starts by hand. */
+export const byHand = (a: AgentConfig) => (a.launch_mode === "manual" || a.harness === "relay" ? a.name : undefined);
 
 /** The members an Owner reply on this log may wake: the service rejects any other target. */
 export const wakeTargets = (agents: AgentView[], logId: string) =>

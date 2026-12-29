@@ -23,9 +23,9 @@ def replies(markdown, name):
     return len(re.findall(r"^\*\*\[" + re.escape(name) + r",\s*\d{4},\s*\d{4}\]\*\*", markdown, re.M | re.I))
 
 
-def speakers(markdown):
-    """Who signed each comment of a thread, in order. A signature inside a code block is none, but a block that
-    is never closed is no block: it would hide every comment after it."""
+def signatures(markdown):
+    """Who signed each comment of a thread and when, in order. A signature inside a code block is none, but a block
+    that is never closed is no block: it would hide every comment after it."""
     lines, found, n = markdown.splitlines(), [], 0
     while n < len(lines):
         fence = re.match(r"\s*(?:(`{3,})[^`]*|(~{3,}).*)$", lines[n])
@@ -34,11 +34,16 @@ def speakers(markdown):
             closing = re.compile(rf"\s*{re.escape(mark[0])}{{{len(mark)},}}\s*$")
             n = next((m for m in range(n + 1, len(lines)) if closing.match(lines[m])), n)
         else:
-            match = re.fullmatch(r"\*\*\[([^,\]]+),\s*\d{4},\s*\d{4}\]\*\*\s*", lines[n])
+            match = re.fullmatch(r"\*\*\[([^,\]]+),\s*(\d\d)(\d\d),\s*(\d\d)(\d\d)\]\*\*\s*", lines[n])
             if match:
-                found.append(match.group(1).strip())
+                name, *when = match.groups()
+                found.append((name.strip(), "{}-{} {}:{}".format(*when)))
         n += 1
     return found
+
+
+def speakers(markdown):
+    return [name for name, _ in signatures(markdown)]
 
 
 def freshness(state="current", observed=None, reason=None):

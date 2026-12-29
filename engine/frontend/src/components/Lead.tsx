@@ -5,9 +5,10 @@ import { idempotencyKey } from "../api/client";
 import { useAgentAction, useAgents, useChooseLead, useDelivery, useLead, useProject } from "../api/queries";
 import { canLead, outcome } from "../lib/quickTask";
 import { reasonText } from "../lib/reasons";
-import { wakeBlock } from "../lib/wake";
+import { byHand, wakeBlock } from "../lib/wake";
 import type { AgentView } from "../api/types";
 import { DeliveryState } from "../pages/AgentsPage";
+import { RunNotes } from "./Notes";
 import { Button, Empty, ErrorNote, Loading } from "./ui";
 
 /** Choose who gets the Owner's requests. A change counts at once and touches no file of the project. */
@@ -42,7 +43,7 @@ export function LeadPanel({ projectId }: { projectId: string }) {
 
 /** What happens to a request after sending, seen from the state of the agent now. */
 function waits(a: AgentView): string | null {
-  if (a.config.launch_mode === "manual" || a.config.harness === "relay") return "You pass this request on by hand.";
+  if (byHand(a.config)) return "You pass this request on by hand.";
   if (a.status.queue_paused) return `The queue of ${a.config.name} is paused. Your request waits until you resume it.`;
   if (a.status.active_run_id || a.status.queue_length > 0) return `${a.config.name} is working. Your request waits until the work before it is done.`;
   return null;
@@ -83,6 +84,7 @@ export function LeadRequest({ projectId, start = "" }: { projectId: string; star
       <label className="field"><span>Your request (written into a new thread exactly as it is)</span>
         <textarea name="lead-request" rows={5} maxLength={65536} required value={text} disabled={message.isPending || doubt === "unanswered" || doubt === "uncertain"} onChange={(e) => setText(e.target.value)} />
       </label>
+      <RunNotes projectId={projectId} byHand={byHand(a.config)} />
       {block ? <div className="note note--warn small">{a.config.name} cannot get a request now: {block}.</div> : later && <div className="note small">{later}</div>}
       <ErrorNote error={message.error} />
       {doubt === "unanswered" && <div className="note note--warn small">No answer arrived. Checking repeats the identical request, which is never written twice.</div>}
