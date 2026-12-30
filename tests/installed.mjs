@@ -170,8 +170,20 @@ try {
   assert.equal((await app.api("POST", lane + "/stop")).status, 200);
   const waiting = (await app.api("POST", lane + "/message", { text: "Look at src after the upgrade.", log_id: ids.log })).body.delivery_id;
 
+  // Since 0.2.0 there are schedules. What the older version approved is not always all that the newer one checks.
+  const hour = String((new Date().getUTCHours() + 22) % 24).padStart(2, "0"); // far away in every time zone of a project
+  const kept = { text: "Look at src.", repeats: "daily", weekday: null, local_time: `${hour}:00` };
+  const enable = async () => {
+    const { body: s } = await app.api("POST", ids.url + "/schedules", kept);
+    assert.equal((await app.api("POST", `${ids.url}/schedules/${s.schedule_id}/enable`, { setup_id: s.setup_id })).body.state, "enabled");
+    return s;
+  };
+  const old = (await app.api("GET", ids.url + "/schedules")).status === 200 ? await enable() : null;
+
   // ---- upgrade
-  assert.equal(await setup(newer), 0);
+  const upgrade = setup(newer);
+  if (old) await dialog("MAS Desktop", 0); // Quit, although a schedule is enabled
+  assert.equal(await upgrade, 0);
   assert.equal(await app.ended(), 0);
   assert.ok(app.log().some((e) => e.event === "bye"), "the app quit by itself");
   assert.match(await shown(), new RegExp("^" + version(newer).replaceAll(".", "\\.")));
@@ -190,16 +202,20 @@ try {
   assert.equal((await app.api("POST", lane + "/resume-queue")).status, 200);
   await until("the end of the run", async () => (await got(`${ids.url}/calls/${waiting}`)).process_outcome === "succeeded");
   const used = (await got("/usage?period=week")).items;
-  assert.deepEqual([used.reduce((sum, i) => sum + i.runs, 0), used.some((i) => i.model === null)], [3, true]);
+  assert.deepEqual([used.reduce((sum, i) => sum + i.runs, 0), used.some((i) => i.model === null)], [3, !old]); // before 0.2.0 no model was noted
   await app.page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Inbox" }).click();
   await app.page.getByRole("list", { name: "Needs attention" }).getByText(/did not reply/).first().waitFor();
   step("a request that waited over the upgrade ran, and the older runs are in Usage and in the Inbox");
 
-  const hour = String((new Date().getUTCHours() + 22) % 24).padStart(2, "0"); // far away in every time zone of a project
-  const kept = { text: "Look at src.", repeats: "daily", weekday: null, local_time: `${hour}:00` };
+  if (old) {
+    const [s] = (await got(ids.url + "/schedules")).items, one = `${ids.url}/schedules/${s.schedule_id}`;
+    if (version(older) === "0.2.0") assert.deepEqual([s.state, s.changed], ["changed", ["role_files"]]);
+    assert.equal((await app.api("POST", one + "/enable", { setup_id: s.setup_id })).body.state, "enabled");
+    assert.equal((await app.api("DELETE", one)).status, 200);
+    step("a schedule of the older version is kept, and waits for the Owner when more is checked now");
+  }
   assert.equal((await app.api("POST", ids.url + "/notes", { kind: "note", text: "Kept ✓" })).status, 201);
-  const { body: plan } = await app.api("POST", ids.url + "/schedules", kept);
-  assert.equal((await app.api("POST", `${ids.url}/schedules/${plan.schedule_id}/enable`, { setup_id: plan.setup_id })).body.state, "enabled");
+  const plan = await enable();
 
   // ---- an older version on newer data. The open app asks first, because it would miss a scheduled request
   const back = setup(older);
