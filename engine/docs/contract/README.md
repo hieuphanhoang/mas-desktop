@@ -10,6 +10,11 @@ Refusals (409) of revision 0.9.0: `too_many_answers`, `chat_busy`, `connection_m
 `confirmation_needed` and `service_stopping` for chats; `cli_check_pending` (try again soon) and `cli_check_failed` while
 MAS tests a new version of a CLI, or after it failed.
 
+Revision 0.11.1 serves MAS Desktop 0.2.1. The approval of a schedule also covers the role file of every agent
+(`role_files`), so a schedule that 0.2.0 enabled waits for the Owner once. A request of `runSchedule` starts only with the
+setup that it was approved with. Until then a paused schedule names what changed, and `runSchedule` approves it again.
+`wakeAgent` leaves out scheduled requests that wait or were taken back.
+
 Revision 0.11.0 serves MAS Desktop 0.2.0. All new routes are Owner-only, and everything new is kept in the
 MAS database: nothing is written into a project folder and no project configuration changes, because queued
 work fails with `revision_conflict` after such a change.
@@ -42,7 +47,7 @@ models, with the recommended one first. The pages recommend a model from that by
 for it, and the text of a task is not sent anywhere.
 
 *Schedules.* `/projects/{project_id}/schedules`: requests that MAS sends to the lead by itself, daily or weekly in the time
-zone of the project. Enabling one approves its present setup by `setup_id`: the lead, the team, the models, the connections,
+zone of the project. Enabling one approves its present setup by `setup_id`: the lead, the team, the role files, the models, the connections,
 the notes and the time zone. After a change nothing is sent, and nothing that waits starts, until the Owner approves again.
 Each planned time has a record of its own, stored in one step with its request, because the receipts of
 `Idempotency-Key` end after seven days. `GET /attention` has two new kinds, `run_missed` and `schedule_changed`, with the

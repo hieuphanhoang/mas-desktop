@@ -23,8 +23,8 @@ export interface Change extends Quote {
 export interface Review extends Quote {
   /** Null when the words are neither plainly a yes nor plainly a no. */
   result: "approved" | "changes" | null;
-  /** Why it does not count as an independent verdict. */
-  problem: "own" | "unknown" | null;
+  /** Why it does not count as an independent verdict. A stranger is nobody in the team of this project. */
+  problem: "own" | "unknown" | "stranger" | null;
   /** Another member who wrote after this verdict. */
   later: string | null;
 }
@@ -185,17 +185,42 @@ const NO = /^(?:changes? (?:are )?(?:requested|required|needed)|request(?:ing)? 
 /** "Approved once the timer is fixed" is no approval yet. */
 const BUT = /\b(?:once|after|if|when|unless|until|except|provided|but|however|pending|or|not|cannot)\b|n['\u2019]t\b/i;
 
-/** The verdict that a comment gives, or null. A line "Verdict: ..." goes before every other word. */
+/** Words behind an approval that ask for something or tell of a failure: "Approved. Changes requested in led.c." */
+const AGAINST = new RegExp([
+  String.raw`(?<!\bno (?:\w+ )?)\bchanges? (?:are |is )?(?:requested|required|needed)\b`,
+  String.raw`(?<!\b(?:0|no|zero|without|never) (?:\w+ )?)\b(?:fail(?:s|ed|ing|ures?)?|errors?)\b`,
+  String.raw`\b(?:not approved|reject(?:ed)?|broken|but|however|once|unless|until|except|provided|pending|still|must|should|please|cannot|not yet|do not|needs?)\b|n['\u2019]t\b`,
+].join("|"), "i");
+/** "5 of 8", which is not all of them. */
+const PART = /\b(\d+) ?(?:of|out of|\/) ?(?:the )?(\d+)\b/gi;
+/** "Passed" alone is a verdict; "Passed 8 tests" is the result of a test. */
+const RAN = /^pass(?:ed)?\b(?!\W*$)/i;
+/** The start of a sentence that asks for changes, wherever it is in a review. */
+const WANTS = /^(?:changes? (?:are |is )?(?:requested|required|needed)|request(?:ing)? changes|not approved|needs? (?:work|changes))\b/i;
+
+/** The verdict that a comment gives, or null. A line "Verdict: ..." goes before every other word. It is quoted up to the end
+ *  of its line, and it is an approval only when nothing there and no other verdict of the comment says something else. */
 function verdict(body: string): { text: string; result: Review["result"] } | null {
-  const lines = sentences(body).map((s) => s.replace(/^[`_\s]+|[`_\s]+$/g, "")).reverse();
-  const text = lines.find((s) => VERDICT.test(s)) ?? lines.find((s) => SHORT.test(s));
-  if (!text) return null;
-  const words = VERDICT.exec(text)?.[1] ?? text;
-  return { text, result: NO.test(words) ? "changes" : YES.test(words) && !BUT.test(words) ? "approved" : null };
+  const all = prose(body).flatMap((line) => {
+    const parts = line.split(/(?<=[.!?])\s+/).map((s) => s.replace(/^[`_\s]+|[`_\s]+$/g, ""));
+    return parts.map((first, i) => ({ first, text: parts.slice(i).join(" ") }));
+  });
+  const last = (test: (s: string) => boolean) => all.filter((s) => test(s.first)).pop();
+  const found = last((s) => VERDICT.test(s)) ?? last((s) => SHORT.test(s));
+  if (!found) return null;
+  const { first, text } = found, plain = (s: string) => VERDICT.exec(s)?.[1] ?? s, words = plain(first);
+  if (NO.test(words)) return { text, result: "changes" };
+  const other = all.find((s) => s !== found && !text.includes(s.first) && ((VERDICT.test(s.first) && !YES.test(plain(s.first))) || WANTS.test(s.first)));
+  const clear = YES.test(words) && !BUT.test(words) && !RAN.test(words) && !AGAINST.test(text) && [...text.matchAll(PART)].every(([, a, b]) => a === b);
+  return { text: other ? (all.indexOf(other) < all.indexOf(found) ? `${other.text} ... ${text}` : `${text} ... ${other.text}`) : text, result: clear && !other ? "approved" : null };
 }
 
-const VERBS = "implemented|fixed|added|changed|created|removed|deleted|renamed|refactored|updated|wrote|rewrote|moved|committed|applied|migrated|replaced|extended|corrected|adjusted|introduced|ported|done|finished|completed";
-const I_DID = new RegExp(`^(?:i|we)(?:['\u2019]ve| have)? (?:now |also |then |just )?(?:${VERBS})\\b`, "i");
+const EDITS = "implemented|fixed|added|changed|edited|modified|patched|created|removed|deleted|renamed|refactored|reworked|updated|wrote|rewrote|moved|committed|replaced|extended|corrected|adjusted|reverted|introduced|ported";
+const VERBS = `${EDITS}|applied|migrated|done|finished|completed`;
+const I_DID = new RegExp(`^(?:i|we)(?:['\u2019]ve| have)? (?:now |also |then |just )?(?:${VERBS})\\b(?! (?:nothing|none|no)\\b)`
+  // Anywhere in a sentence: "The timer was wrong, so I edited led.c."
+  + `|\\b(?:i|we)(?:['\u2019]ve| have)? (?:(?:now|also|then|just|already|even|\\w+ly) ){0,2}(?:(?:${EDITS})|made (?:\\w+ ){0,3}(?:changes?|edits?|fix(?:es)?|corrections?))\\b(?! (?:nothing|none|no)\\b)`
+  + `|\\b(?:${EDITS}|written) by me\\b`, "i");
 const DID = new RegExp(`^(?:(?:${VERBS})\\b(?! by\\b)|(?:changed files|files changed|changes made|what (?:i )?changed)\\s*:)`, "i");
 /** "Please review my change": the asker brings work that is done. */
 const FOR_REVIEW = /^(?:(?:please|can you|could you|kindly)\s+)?(?:do an? |make an? )?(?:independent(?:ly)?\s+)?review\b|\b(?:needs?|want|request(?:ing)?)\s+(?:an?\s+|your\s+)?(?:\w+\s+)?review\b/i;
@@ -207,7 +232,7 @@ export function summarize(comments: Comment[], to: string | null | undefined, co
   if (!comments.length) return null;
   const [first] = comments;
   const member = (name: string) => config?.agents.find((a) => same(a.name, name));
-  const quote = ({ n, name, time }: Comment, text: string): Quote => ({ n, name, time, text: shorten(text.replace(/`/g, ""), 240) });
+  const quote = ({ n, name, time }: Comment, text: string, most = 240): Quote => ({ n, name, time, text: shorten(text.replace(/`/g, ""), most) });
   const isOwner = (c: Comment) => same(c.name, "Owner");
   const agents = comments.filter((c) => !isOwner(c));
   const verdicts = new Map(agents.filter((c) => c !== first).map((c) => [c.n, verdict(c.body)]));
@@ -215,7 +240,7 @@ export function summarize(comments: Comment[], to: string | null | undefined, co
   /** This member was asked to do the work, not to look at it. */
   const asked = (name: string) => !forReview && (to ?? "").split(",").some((t) => same(t.trim(), name));
   /** The author says that they did something. In a review, "Fixed ..." can be about the work of somebody else. */
-  const reports = (c: Comment) => sentences(c.body).some((s) => !LEFT_ALONE.test(s) && (I_DID.test(s)
+  const reports = (c: Comment) => sentences(c.body).map((s) => s.replace(LEFT_ALONE, "")).some((s) => (I_DID.test(s)
     || (DID.test(s) && (!verdicts.get(c.n) || asked(c.name) || named(s, member(c.name), config).length > 0))));
   const worked = new Set(agents.filter(reports).map((c) => c.n));
 
@@ -245,9 +270,9 @@ export function summarize(comments: Comment[], to: string | null | undefined, co
     const others = agents.filter((x) => x.n < c.n && !same(x.name, c.name));
     const own = agents.some((x) => worked.has(x.n) && same(x.name, c.name));
     const other = others.some((x) => worked.has(x.n) || asked(x.name) || (x === first && forReview));
-    const problem = own || (asked(c.name) && !other) ? "own" : other || member(c.name)?.owns.length === 0 ? null : "unknown";
+    const problem = !member(c.name) ? "stranger" : own || (asked(c.name) && !other) ? "own" : other || member(c.name)?.owns.length === 0 ? null : "unknown";
     const later = agents.filter((x) => x.n > c.n && !same(x.name, c.name)).pop()?.name ?? null;
-    reviews.push({ ...quote(c, v.text), result: v.result, problem, later });
+    reviews.push({ ...quote(c, v.text, 800), result: v.result, problem, later });
   }
   const independent = reviews.filter((r) => !r.problem);
   const reply = agents.filter((c) => !same(c.name, first.name)).pop();

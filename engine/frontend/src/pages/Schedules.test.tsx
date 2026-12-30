@@ -140,6 +140,20 @@ test("a schedule whose setup changed says what changed, and offers no run before
   expect(sent(`POST ${BASE}/s1/pause`)).toEqual([undefined]);
 });
 
+test("a request that was started once and is held can be checked and run, or taken back", async () => {
+  const waiting = { planned_at: null, at: "2026-12-28T02:00:01Z", state: "sent" as const, reason: null, missed_count: 0, delivery: delivery({ reason: "schedule_changed" }) };
+  const { sent } = open("/projects/p", [schedule({ changed: ["role_files"], last_run: waiting })], { "GET /api/v1/projects/p/calls/d1": () => waiting.delivery });
+  const item = await card();
+  expect(item.getByRole("status")).toHaveTextContent("Its request waits for you, because a role file changed since you started it.");
+  fireEvent.click(item.getByRole("button", { name: "Check and enable" }));
+  expect(item.getByText("The request that waits goes on as soon as you run it once or enable the schedule.")).toBeInTheDocument();
+  fireEvent.click(item.getByRole("button", { name: "Run once now" }));
+  await waitFor(() => expect(sent(`POST ${BASE}/s1/run`)).toEqual([{ setup_id: "setup-1" }]));
+  fireEvent.click(item.getByRole("button", { name: "Close" }));
+  fireEvent.click(item.getByRole("button", { name: "Take it back" }));
+  await waitFor(() => expect(sent(`POST ${BASE}/s1/pause`)).toEqual([undefined]));
+});
+
 test("a request that waits for the former lead is not sent to the new one", async () => {
   const waiting = { planned_at: "2026-12-28T02:00:00Z", at: "2026-12-28T02:00:01Z", state: "sent" as const, reason: null, missed_count: 0, delivery: delivery({ agent_id: "beta" }) };
   open("/projects/p", [schedule({ state: "changed", changed: ["lead"], last_run: waiting })]);

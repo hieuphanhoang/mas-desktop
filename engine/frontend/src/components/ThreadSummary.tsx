@@ -32,7 +32,7 @@ export function ThreadSummaryPanel({ r, comments, hidden, to, revision, onShow }
   const s = useMemo(() => summarize(comments, to, config), [comments, to, config]);
   const [all, setAll] = useState(false);
   const nav = useNavigate();
-  if (!s) return null;
+  if (!s || project.isPending) return null; // without the team nobody's verdict can be judged
 
   const open = ({ folder_id, path }: NonNullable<Change["file"]>) => {
     const folder = config?.folders.find((f) => f.id === folder_id);
@@ -90,6 +90,7 @@ function Verdict({ v, onShow }: { v: Review; onShow: Show }) {
         {v.problem && `Reported by ${v.name}: `}<q>{v.text}</q> <From q={v} onShow={onShow} />
       </div>
       {v.problem === "own" && <div className="muted small">{v.name} also reported work of their own in this thread, so this does not count as a review.</div>}
+      {v.problem === "stranger" && <div className="muted small">MAS does not find {v.name} in the team of this project, so it cannot tell who gave this verdict.</div>}
       {v.problem === "unknown" && <div className="muted small">No other member reported this work, so MAS cannot tell whether {v.name} wrote it.</div>}
       {v.later && <div className="muted small">{v.later} wrote again after this verdict.</div>}
     </div>

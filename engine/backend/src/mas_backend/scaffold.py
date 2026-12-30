@@ -48,6 +48,11 @@ def read_file(path):
     return data
 
 
+def role_file(agent):
+    """Where the instructions are that every run of this agent starts with."""
+    return agent.get("prompt_file") or dict(folder_id=agent["cwd_folder_id"], path=f".agents/mas/prompts/{agent['id']}.md")
+
+
 def hash_file(path):
     data = read_file(path)
     return digest(data) if data is not None else None
@@ -83,7 +88,7 @@ class Scaffold:
         targets = [(intent, (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode(), "intent")]
         for agent in config["agents"]:
             explicit = agent.get("prompt_file")
-            ref = explicit or {"folder_id": agent["cwd_folder_id"], "path": f".agents/mas/prompts/{agent['id']}.md"}
+            ref = role_file(agent)
             targets.append((ref, (PREAMBLE + agent["role"] + "\n").encode(), "explicit" if explicit else "prompt"))
         seen = set()
         changes, inputs, warnings = [], [], [

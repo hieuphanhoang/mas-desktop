@@ -1028,9 +1028,9 @@ export interface paths {
          * Approve the setup and send from the next planned time on
          * @description setup_id is the one that the Owner saw: 409 setup_changed when it is another
          *     by now. From then on every request of the schedule starts only with this
-         *     setup. After a change of the lead, the team, a model, a connection, the notes
-         *     or the time zone nothing is sent and nothing that waits starts, until the
-         *     Owner enables it again or the setup is as before.
+         *     setup. After a change of the lead, the team, a role file, a model, a
+         *     connection, the notes or the time zone nothing is sent and nothing that waits
+         *     starts, until the Owner enables it again or the setup is as before.
          */
         post: operations["enableSchedule"];
         delete?: never;
@@ -1077,9 +1077,12 @@ export interface paths {
         /**
          * Send its request once, now
          * @description Also for a paused schedule, as a test. It changes no planned time and settles
-         *     a missed one. setup_id as in enableSchedule. 409 already_waiting while a
-         *     request of it waits in the queue, 409 approval_needed after a change of the
-         *     approved setup.
+         *     a missed one. setup_id as in enableSchedule. The request starts only with this
+         *     setup, too. When the setup of a paused schedule changed while its request
+         *     waits, this approves the new one for the same request, or sends a new request
+         *     when the lead is another one. Otherwise 409 already_waiting while a request of
+         *     it waits in the queue, 409 approval_needed after a change of the approved
+         *     setup of an enabled schedule.
          */
         post: operations["runSchedule"];
         delete?: never;
@@ -1212,7 +1215,8 @@ export interface paths {
         put?: never;
         /**
          * @description Queue a bounded reorientation listing waiting qualified threads. No new
-         *     task invented. Empty inbox -> 409 no_pending_work. Paused queue -> 409
+         *     task invented. A scheduled request that still waits, or that was taken back
+         *     before it started, is left out. Empty inbox -> 409 no_pending_work. Paused queue -> 409
          *     queue_paused; wake never implicitly resumes it. Member targets only.
          */
         post: operations["wakeAgent"];
@@ -2574,7 +2578,11 @@ export interface components {
              * @enum {string}
              */
             state: "enabled" | "paused" | "changed";
-            /** @description What is no longer as approved. Empty in every other state. */
+            /**
+             * @description What is no longer as approved. Empty while it is enabled. While it is
+             *     paused, this is about a request of runSchedule that still waits, and that
+             *     does not start before the Owner approves again.
+             */
             changed: components["schemas"]["SchedulePart"][];
             /** @description The next planned time. Unless it is enabled, the one that it would have if it were enabled now. */
             next_run_at: components["schemas"]["Timestamp"];
@@ -2586,7 +2594,7 @@ export interface components {
             updated_at: components["schemas"]["Timestamp"];
         };
         /** @enum {string} */
-        SchedulePart: "lead" | "team" | "model" | "connection" | "notes" | "time_zone";
+        SchedulePart: "lead" | "team" | "role_files" | "model" | "connection" | "notes" | "time_zone";
         ScheduledRun: {
             /** @description null when the Owner started it. */
             planned_at: components["schemas"]["Timestamp"] | null;
@@ -2701,7 +2709,8 @@ export interface components {
              *     this project may be missing. lead_missing: the chosen lead is gone.
              *     run_missed: a planned time passed without a request; runSchedule sends it
              *     now. schedule_changed: a schedule sends nothing until the Owner approves
-             *     the changed setup with enableSchedule.
+             *     the changed setup with enableSchedule, or a paused one has a request that
+             *     waits for runSchedule or pauseSchedule.
              * @enum {string}
              */
             kind: "missing_reply" | "run_failed" | "run_unknown" | "queue_paused" | "log_unavailable" | "lead_missing" | "run_missed" | "schedule_changed";

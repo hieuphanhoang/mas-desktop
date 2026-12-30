@@ -36,7 +36,9 @@ export function attentionText(e: AttentionItem): string {
       const passed = run && run.missed_count > 1 ? ` That is the last of ${run.missed_count} times that passed.` : "";
       return `"${title}" was planned for ${when(e.since!, zone)}.${passed} ${why ?? "MAS was closed then, or the computer slept."} Nothing was sent, so no quota was used. Run it now, or leave it until the next time: ${when(next, zone)}.`;
     }
-    case "schedule_changed": return `MAS does not send "${e.schedule!.title}" any more, because ${changedParts(e.schedule!.changed)} changed since you enabled it. Check it and enable it again, or pause it.`;
+    case "schedule_changed":
+      if (e.schedule!.state === "paused") return `"${e.schedule!.title}" was to run once, but ${changedParts(e.schedule!.changed)} changed while it waited. Check it and run it, or take it back.`;
+      return `MAS does not send "${e.schedule!.title}" any more, because ${changedParts(e.schedule!.changed)} changed since you enabled it. Check it and enable it again, or pause it.`;
   }
 }
 

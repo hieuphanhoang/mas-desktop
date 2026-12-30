@@ -68,7 +68,7 @@ class Attention:
             yield problem("lead_missing", [key("lead", project_id, gone)], reason=chosen["problem"])
         for saved, schedule in self.schedules.views(record):
             # Without a lead the choice of a new one comes first.
-            if schedule["state"] == "changed" and not chosen["problem"]:
+            if schedule["changed"] and not chosen["problem"]:
                 yield problem("schedule_changed", [key("schedule", project_id, saved["schedule_id"], saved["approved_at"], schedule["setup_id"])],
                               schedule=schedule)
             elif schedule["state"] == "enabled" and self.schedules.undecided(saved):

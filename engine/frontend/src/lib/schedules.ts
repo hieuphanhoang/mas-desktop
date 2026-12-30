@@ -21,7 +21,7 @@ export function when(iso: string, zone: string): string {
   }
 }
 
-const PARTS: Record<SchedulePart, string> = { lead: "the lead", team: "the team", model: "a model", connection: "a connection", notes: "the notes", time_zone: "the time zone" };
+const PARTS: Record<SchedulePart, string> = { lead: "the lead", team: "the team", role_files: "a role file", model: "a model", connection: "a connection", notes: "the notes", time_zone: "the time zone" };
 
 /** "the lead, a model and the notes" */
 export function changedParts(parts: SchedulePart[]): string {

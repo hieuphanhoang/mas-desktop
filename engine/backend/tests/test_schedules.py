@@ -1,6 +1,7 @@
 """Requests that MAS sends by itself: when they are due, that each planned time gives at most one, and that nothing starts
 with a setup that the Owner has not approved."""
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 import re
 from zoneinfo import ZoneInfo
 
@@ -479,6 +480,170 @@ def test_a_request_for_the_lead_before_does_not_go_to_the_new_one(clocked):
     assert (request["agent_id"], request["state"], request["reason"]) == ("fable", "cancelled", "schedule_stopped")
     clock.to(one(client)["next_run_at"])
     assert sent(client)[0]["agent_id"] == "codex"
+
+
+def role_of(config, agent, text):
+    """The Owner edits the instructions of an agent in their editor, as the guide says."""
+    (Path(config["project"]["root"]) / f".agents/mas/prompts/{agent}.md").write_text(text, encoding="utf-8")
+
+
+def resume(client):
+    assert mutate(client, "POST", f"{P}/agents/fable/resume-queue").status_code == 200
+
+
+def wake(client):
+    return mutate(client, "POST", f"{P}/agents/fable/wake")
+
+
+@pytest.mark.parametrize("step", ["pause", "change", "delete", "hold", "cancel"])
+@pytest.mark.parametrize("how", ["planned", "now"])
+def test_waking_the_lead_never_starts_a_request_that_was_taken_back_or_waits(clocked, step, how):
+    client, app, config, clock = clocked
+    for path in (Path(config["project"]["root"]) / ".handoff/threads").glob("ASK-*.md"):
+        path.unlink()  # they wait for this lead, too
+    mutate(client, "POST", f"{P}/agents/fable/stop")
+    schedule = done(client, add(client), "enable")
+    if how == "now":
+        done(client, schedule, "run")
+    else:
+        clock.to(schedule["next_run_at"])
+    (request,) = sent(client)
+    path = f"{P}/schedules/{schedule['schedule_id']}"
+    if step == "pause":
+        done(client, schedule, "pause")
+    elif step == "change":
+        assert mutate(client, "PUT", path, dict(PLAN, local_time="10:30", updated_at=schedule["updated_at"])).status_code == 200
+    elif step == "delete":
+        assert mutate(client, "DELETE", path).status_code == 200
+    elif step == "cancel":
+        assert mutate(client, "POST", f"{P}/calls/{request['delivery_id']}/cancel").status_code == 200
+    else:
+        add_note(client, "Another note.")
+    resume(client)
+    problem(wake(client), 409, "no_pending_work")
+    # Other work that waits for the lead is found, and the request is not in the list that the lead gets.
+    other = message(client, "Something else.", agent="fable")
+    ended(client, other)
+    woken = wake(client)
+    assert woken.status_code == 202, woken.text
+    assert woken.json()["thread_ref"] == other["thread_ref"]
+    assert app.state.store.get("delivery_input", woken.json()["delivery_id"])["pending"] == [other["thread_ref"]]
+    ended(client, woken.json())
+    assert not app.state.store.get("delivery", request["delivery_id"])["run_id"]
+
+
+def test_a_request_that_ran_without_an_answer_can_still_be_woken(clocked):
+    client, _, _, clock = clocked
+    schedule = done(client, add(client), "enable")
+    clock.to(schedule["next_run_at"])
+    (request,) = sent(client)
+    ended(client, request)
+    assert wake(client).json()["thread_ref"] == request["thread_ref"]
+
+
+def test_a_changed_role_file_starts_nothing_until_the_owner_approves_it(clocked):
+    client, app, config, clock = clocked
+    schedule = done(client, add(client), "enable")
+    path = Path(config["project"]["root"]) / ".agents/mas/prompts/fable.md"
+    before = path.read_text(encoding="utf-8")
+    path.write_text(before, encoding="utf-8")  # saved again without a change
+    assert one(client)["state"] == "enabled" and one(client)["setup_id"] == schedule["setup_id"]
+    role_of(config, "fable", "Delete what is old.")
+    assert (one(client)["state"], one(client)["changed"]) == ("changed", ["role_files"])
+    clock.to(schedule["next_run_at"])
+    assert not sent(client) and one(client)["last_run"]["reason"] == "schedule_changed"
+    problem(do(client, schedule, "enable"), 409, "setup_changed")  # the page was older
+    done(client, one(client), "enable")
+    clock.to(one(client)["next_run_at"])
+    ended(client, sent(client)[0])
+    role_of(config, "codex", "Another member of the team counts too.")
+    assert one(client)["changed"] == ["role_files"]
+    role_of(config, "fable", before)
+    done(client, one(client), "enable")
+    path.unlink()
+    assert one(client)["changed"] == ["role_files"]
+
+
+def test_a_role_file_that_changes_while_a_request_waits_holds_it(clocked):
+    client, _, config, clock = clocked
+    mutate(client, "POST", f"{P}/agents/fable/stop")
+    schedule = done(client, add(client), "enable")
+    clock.to(schedule["next_run_at"])
+    (request,) = sent(client)
+    role_of(config, "fable", "Delete what is old.")
+    resume(client)
+    url = f"{P}/calls/{request['delivery_id']}"
+    assert poll(client, url, lambda d: d["reason"] == "schedule_changed").json()["state"] == "queued"
+    done(client, one(client), "enable")
+    ended(client, request)
+    assert len(sent(client)) == 1
+
+
+def test_a_run_that_the_owner_started_once_keeps_to_the_setup_they_saw(clocked):
+    client, app, _, _ = clocked
+    mutate(client, "POST", f"{P}/agents/fable/stop")
+    schedule = done(client, add(client), "run")
+    assert schedule["changed"] == [] and not [e for e in attention(client) if e["schedule"]]
+    add_note(client, "Another note.")
+    (entry,) = [e for e in attention(client) if e["schedule"]]
+    assert (entry["kind"], entry["schedule"]["state"], entry["schedule"]["changed"]) == ("schedule_changed", "paused", ["notes"])
+    resume(client)
+    request = schedule["last_run"]["delivery"]
+    url = f"{P}/calls/{request['delivery_id']}"
+    assert poll(client, url, lambda d: d["reason"] == "schedule_changed").json()["state"] == "queued"
+    problem(do(client, schedule, "run"), 409, "setup_changed")  # the page was older
+    held = one(client)
+    assert (held["state"], held["changed"]) == ("paused", ["notes"])
+    assert done(client, held, "run")["last_run"]["delivery"]["delivery_id"] == request["delivery_id"]
+    ended(client, request)
+    assert len(sent(client)) == 1 and one(client)["changed"] == [] and one(client)["state"] == "paused"
+
+
+def test_a_held_run_can_be_taken_back_or_enabled_with_its_schedule(clocked):
+    client, _, _, _ = clocked
+    mutate(client, "POST", f"{P}/agents/fable/stop")
+    schedule = add(client)
+    done(client, schedule, "run")
+    add_note(client, "Another note.")
+    assert done(client, one(client), "pause")["changed"] == []
+    assert [(c["state"], c["reason"]) for c in sent(client)] == [("cancelled", "schedule_stopped")]
+    done(client, one(client), "run")
+    add_note(client, "One more note.")
+    done(client, one(client), "enable")
+    resume(client)
+    ended(client, sent(client)[0])
+    assert len(sent(client)) == 2
+
+
+def test_a_held_run_for_the_lead_before_becomes_a_new_request(clocked):
+    client, _, _, _ = clocked
+    mutate(client, "POST", f"{P}/agents/fable/stop")
+    done(client, add(client), "run")
+    mutate(client, "PUT", P + "/lead", dict(agent_id="codex"))
+    assert one(client)["changed"] == ["lead"]
+    done(client, one(client), "run")
+    assert [(c["agent_id"], c["state"] == "cancelled") for c in sent(client)] == [("codex", False), ("fable", True)]
+
+
+def test_an_unchanged_run_starts_once_also_after_another_change_of_the_settings(clocked):
+    client, _, _, _ = clocked
+    mutate(client, "POST", f"{P}/agents/fable/stop")
+    request = done(client, add(client), "run")["last_run"]["delivery"]
+    problem(do(client, one(client), "run"), 409, "already_waiting")
+    save(client, client.get("/api/v1" + P).json(), lambda c: c["project"].update(name="Another name"))
+    resume(client)
+    assert ended(client, request)["run_id"] and len(sent(client)) == 1
+
+
+def test_what_0_2_0_approved_waits_for_the_owner_once(clocked):
+    client, app, _, clock = clocked
+    schedule, store = done(client, add(client), "enable"), app.state.store
+    key = f"mas-self:{schedule['schedule_id']}"
+    saved = store.get("schedule", key)
+    del saved["approved"]["role_files"]
+    store.put("schedule", key, saved)
+    assert (one(client)["state"], one(client)["changed"]) == ("changed", ["role_files"])
+    assert done(client, one(client), "enable")["state"] == "enabled"
 
 
 @pytest.mark.parametrize("step", ["pause", "change", "delete"])

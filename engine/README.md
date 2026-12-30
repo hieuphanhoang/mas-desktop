@@ -390,8 +390,9 @@ Then:
   never made up for by itself. The Inbox shows it once, and you run it or leave it.
 - **One request at a time.** If the lead is busy, the request waits in the queue. While it waits, the next
   planned time is left out.
-- **A change stops it.** If the lead, the team, a model, a connection, the notes or the time zone changes,
-  nothing is sent until you check and enable it again. MAS never takes another model or connection
+- **A change stops it.** If the lead, the team, a role file, a model, a connection, the notes or the time
+  zone changes, nothing is sent until you check and enable it again. A request of **Run once now** that still
+  waits is held in the same way: run it again, or take it back. MAS never takes another model or connection
   instead.
 - **Clock changes.** A local time that does not exist on a day is left out, and one that comes twice counts
   once.
@@ -437,7 +438,8 @@ Its panel has:
   result. `notified` means the agent was woken after you answered a question; no reply is expected
   and it says nothing about what the agent did.
 - **output** - what the agent printed, live, while it runs.
-- **Wake up** - asks the agent to look at threads waiting on it. **Stop** - stops the current run
+- **Wake up** - asks the agent to look at threads waiting on it, but not at a scheduled request that still
+  waits or that you took back. **Stop** - stops the current run
   and pauses its queue; **Resume queue** continues.
 - **It has stopped - free <agent>** - shown when MAS cannot tell whether an agent's last run or
   terminal is still going, typically after MAS or the computer restarted. Click it only when you
@@ -471,7 +473,9 @@ session list. Sessions created before this naming keep their old titles.
 changes, tests, review and your decision, each with a link to the comment it is from:
 
 - It only quotes. "Tests pass" stays the report of an agent; pasted output or a linked file is evidence.
-- A verdict counts as a review only from a member that did not report work of its own in the thread.
+- A verdict counts as a review only from a member of the team that did not report work of its own in the thread.
+- The label "approved" needs a plain approval. When its line or the rest of the comment also tells of a failed
+  test or asks for changes, you see the words without a label.
 - **Accept the result** is your decision. Only MAS keeps it: it writes nothing into the thread and starts
   no agent. When somebody writes in the thread later, the summary says so.
 
@@ -628,7 +632,7 @@ or delete files.
 | An action fails with `unsupported_capability` | Read the message. Usual causes: the tool is not installed or failed its check (see **Connections**), MAS was started without `--real-adapters`/`--fake-adapter`, tmux is missing on macOS or Linux, the permission profile is not available for that tool, or the tool is planned (Gemini CLI). |
 | A run or answer fails with `login_unclear` or `sign_in_needed` | The tool would not use the login you chose, or MAS could not tell. Nothing was sent. Look at **Connections**, sign in there, then resume the agent's queue. |
 | An agent or a chat waits because MAS "tests" the installed version of a tool | After an update of a tool MAS first tests that version in a made-up folder, without a model and for free. This takes up to a minute. If the test fails, that version is not started; `mas check-clis` shows the reasons. |
-| A scheduled request "waits for you" | Something that you approved has changed. The page of the project says what. **Check and enable** it again. |
+| A scheduled request "waits for you" | Something that you approved has changed. The page of the project says what. **Check and enable** it again. After an update from 0.2.0 this happens once for every enabled schedule, because its approval now covers the role files too. |
 | A scheduled request was "missed" | MAS was closed at that time, or the computer slept. Nothing was sent. |
 | A request is refused with `not_queued` | It is written in the thread that the message names, but its agent did not get it, for example because its queue is full. Look at the thread before you send it again, or call the agent about it. |
 | **Suggest with AI** fails with `adapter_disabled` | MAS was started without `--real-adapters`. Restart it with that flag, or use a preset. |

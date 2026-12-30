@@ -17,7 +17,7 @@ from .config import resolve
 from .connections import Connections
 from .logs import ASK_FILE, LIVE, replies, scan_asks
 from .mcp_servers import McpServers
-from .scaffold import read_file
+from .scaffold import read_file, role_file
 from .schedules import Schedules
 from .adapters import HARNESSES, Outcome, Request, installed_adapters, uv_cache
 from .cli_versions import CliVersions
@@ -564,7 +564,7 @@ class Runtime:
     def pending(self, record, agent):
         if agent["log_duty"] != "member":
             raise Problem(422, "unsupported_capability", "Wake is for members only.")
-        pending = []
+        pending, not_now = [], self.schedules.not_for_wake(record["config"]["project"]["id"], agent["id"])
         for log_id in agent["log_ids"]:
             log = self.logs.config(record, log_id)
             directory = self.logs.base(record, log) / "threads"
@@ -590,6 +590,7 @@ class Runtime:
                     metadata["status"] in LIVE
                     and (metadata["owes_reply"] or "").casefold()
                     == agent["name"].casefold()
+                    and (log_id, metadata["thread_ref"]["thread_id"]) not in not_now
                 ):
                     pending.append(metadata["thread_ref"])
                 if len(pending) >= 100:
@@ -606,8 +607,9 @@ class Runtime:
         allow_paused=False,
         caller=None,
         purpose="task",
-        schedule_id=None,
+        schedule=None,
     ):
+        """`schedule`: the schedule_id that a request is from, and the setup that the Owner `approved` for it."""
         record, agent = self.validate_target(project_id, agent_id)
         parent, hop, correlation = self.caller_policy(record, agent, data, caller)
         status = self.status(project_id, agent_id)
@@ -708,17 +710,17 @@ class Runtime:
                 thread_before=before,
                 cancel=False,
                 caller_agent_id=caller["agent_id"] if caller else None,
-                schedule_id=schedule_id,
+                **(schedule or dict(schedule_id=None)),
             ),
         )
         self.save_delivery(delivery, queued=not manual)
         self.save_status(project_id, status)
         return delivery
 
-    def deliver(self, project_id, agent_id, receipt, schedule_id=None):
+    def deliver(self, project_id, agent_id, receipt, schedule=None):
         """Queues the Owner's request that was just written into its thread."""
         try:
-            delivery = self.enqueue(project_id, agent_id, "message", dict(thread_ref=receipt["thread_ref"]), schedule_id=schedule_id)
+            delivery = self.enqueue(project_id, agent_id, "message", dict(thread_ref=receipt["thread_ref"]), schedule=schedule)
         except Problem as error:
             # Nothing is open about this write, so the log stays free for the next one.
             self.store.db.rollback()
@@ -1164,11 +1166,7 @@ class Runtime:
 
     def prompt(self, delivery, record, agent):
         intent = self.store.get("delivery_input", delivery["delivery_id"])
-        prompt_ref = agent.get("prompt_file") or dict(
-            folder_id=agent["cwd_folder_id"],
-            path=f".agents/mas/prompts/{agent['id']}.md",
-        )
-        role = read_file(resolve(record["config"], prompt_ref))
+        role = read_file(resolve(record["config"], role_file(agent)))
         if role is None:
             raise Problem(409, "prompt_unavailable", "Applied role prompt is missing.")
         context = dict(

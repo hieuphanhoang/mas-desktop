@@ -916,6 +916,7 @@ class State12(StrEnum):
 class SchedulePart(StrEnum):
     lead = 'lead'
     team = 'team'
+    role_files = 'role_files'
     model = 'model'
     connection = 'connection'
     notes = 'notes'
@@ -2426,7 +2427,8 @@ class Schedule(BaseModel):
         description='changed: enabled, but the setup is no longer the one that the Owner\napproved, so nothing is sent.\n',
     )
     changed: list[SchedulePart] = Field(
-        ..., description='What is no longer as approved. Empty in every other state.'
+        ...,
+        description='What is no longer as approved. Empty while it is enabled. While it is\npaused, this is about a request of runSchedule that still waits, and that\ndoes not start before the Owner approves again.\n',
     )
     next_run_at: Timestamp = Field(
         ...,
@@ -2458,7 +2460,7 @@ class AttentionItem(BaseModel):
     attention_id: Id
     kind: Kind7 = Field(
         ...,
-        description='missing_reply: the run ended, but its thread still waits for the agent.\nrun_failed: the work failed; run_id is null when it never started.\nrun_unknown: MAS cannot tell whether the agent still works.\nqueue_paused: requests wait behind a paused queue, or a run could not\nstart because of its connection. log_unavailable: threads and questions of\nthis project may be missing. lead_missing: the chosen lead is gone.\nrun_missed: a planned time passed without a request; runSchedule sends it\nnow. schedule_changed: a schedule sends nothing until the Owner approves\nthe changed setup with enableSchedule.\n',
+        description='missing_reply: the run ended, but its thread still waits for the agent.\nrun_failed: the work failed; run_id is null when it never started.\nrun_unknown: MAS cannot tell whether the agent still works.\nqueue_paused: requests wait behind a paused queue, or a run could not\nstart because of its connection. log_unavailable: threads and questions of\nthis project may be missing. lead_missing: the chosen lead is gone.\nrun_missed: a planned time passed without a request; runSchedule sends it\nnow. schedule_changed: a schedule sends nothing until the Owner approves\nthe changed setup with enableSchedule, or a paused one has a request that\nwaits for runSchedule or pauseSchedule.\n',
     )
     project_id: Id
     project_name: str

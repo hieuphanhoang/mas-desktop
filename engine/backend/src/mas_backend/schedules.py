@@ -5,6 +5,7 @@ with the setup that the Owner approved, and a planned time that passed without M
 import asyncio
 from datetime import datetime, time, timedelta, timezone
 import json
+from pathlib import Path
 import traceback
 from zoneinfo import ZoneInfo
 
@@ -16,6 +17,7 @@ from .common import Problem, digest, encoded, reason, stamp, token, utcnow
 from .generated import ChangedSchedule, NewSchedule, Schedule, ScheduleList
 from .leads import lead
 from .notes import listed
+from .scaffold import read_file, role_file
 
 MOST = 10
 LATE = timedelta(seconds=60)  # MAS looks every second, so by then the computer slept through the planned time
@@ -45,6 +47,7 @@ class Schedules:
     def __init__(self, runtime, clock=utcnow):
         self.runtime, self.store, self.clock = runtime, runtime.store, clock
         self.since = self.looked = clock()  # MAS did not run at any time before
+        self.roles = {}  # path of a role file: its times and size, and the digest of what was in it then
 
     async def run(self):
         while not self.runtime.closing:
@@ -100,7 +103,7 @@ class Schedules:
                 run.update(state="missed", missed_count=len(passed))
             else:
                 try:
-                    run["delivery_id"] = self.send(record, schedule)["delivery_id"]
+                    run["delivery_id"] = self.send(record, schedule, schedule["approved"])["delivery_id"]
                 except Exception as error:
                     self.store.db.rollback()
                     run.update(state="not_sent", reason=reason(error) if isinstance(error, Problem) else "supervisor_error")
@@ -110,12 +113,12 @@ class Schedules:
         self.save(schedule)
         self.store.db.commit()
 
-    def send(self, record, schedule):
+    def send(self, record, schedule, approved):
         """Writes the request into a new thread for the lead and queues it, as if the Owner had sent it now."""
         agent = self.ready(record)
         receipt = self.runtime.handoff.append(record, agent["log_ids"][0], schedule["text"], target=agent["name"],
                                               title="Scheduled: " + title_of(schedule["text"]).replace("|", "/"))
-        return self.runtime.deliver(schedule["project_id"], agent["id"], receipt, schedule["schedule_id"])
+        return self.runtime.deliver(schedule["project_id"], agent["id"], receipt, dict(schedule_id=schedule["schedule_id"], approved=approved))
 
     # What a run depends on
 
@@ -133,6 +136,20 @@ class Schedules:
         self.runtime.validate_target(record["config"]["project"]["id"], agent["id"])
         return agent
 
+    def role(self, config, agent):
+        """A digest of the file that a run of this agent starts with, or None when it cannot be read. MAS asks many times a
+        second, so it reads the file only when its time or size changed. Other line ends are no change."""
+        ref = role_file(agent)
+        path = Path(next(f["path"] for f in config["folders"] if f["id"] == ref["folder_id"])) / ref["path"]
+        try:
+            about = path.stat()
+            seen = (about.st_mtime_ns, about.st_ctime_ns, about.st_size, about.st_ino)
+            if self.roles.get(path, (None,))[0] != seen:
+                self.roles[path] = seen, digest((read_file(path) or b"").replace(b"\r\n", b"\n"))
+            return self.roles[path][1]
+        except (OSError, Problem):
+            return None  # its run would not start either
+
     def parts(self, record):
         """What the Owner approves besides the request and its times: the time zone, and a digest of each other part."""
         config, runtime = record["config"], self.runtime
@@ -149,14 +166,26 @@ class Schedules:
                  + [config[name] for name in ("folders", "logs", "levels", "call_policy", "guard_policy", "adapter_options")],
             model=[[a["id"], a["harness"], a["model"], a.get("effort")] for a in agents],
             connection=[[a["id"], paid_by(a)] for a in agents],
-            notes=[[note["kind"], note["text"]] for note in listed(self.store, project_id) if note["active"]])
+            notes=[[note["kind"], note["text"]] for note in listed(self.store, project_id) if note["active"]],
+            role_files=[[a["id"], self.role(config, a)] for a in agents])
         return dict({name: digest(encoded(value)) for name, value in values.items()}, time_zone=config["project"]["timezone"])
 
+    def approved(self, schedule):
+        """The setup that counts: the one of the enabled schedule, or while a request that the Owner started from a paused one
+        waits, the one that they saw then. None when nothing can start."""
+        if schedule["approved"]:
+            return schedule["approved"]
+        last = schedule["last"] and schedule["last"]["delivery_id"]
+        if last and (self.store.get("delivery", last) or {}).get("state") == "queued":
+            return (self.store.get("delivery_input", last) or {}).get("approved") or {}  # {}: from version 0.2.0, which kept none
+        return None
+
     def changed(self, record, schedule, parts=None):
-        """What is no longer as the Owner approved it. Nothing for a paused schedule."""
-        if not schedule["approved"]:
+        """What is no longer as the Owner approved it."""
+        approved = self.approved(schedule)
+        if approved is None:
             return []
-        return [name for name, value in (parts or self.parts(record)).items() if schedule["approved"].get(name) != value]
+        return [name for name, value in (parts or self.parts(record)).items() if approved.get(name) != value]
 
     @staticmethod
     def setup_id(schedule, parts):
@@ -170,10 +199,17 @@ class Schedules:
         return parts
 
     def behind(self, delivery):
-        """The enabled schedule that a request is from, or None."""
+        """The schedule that a request is from, or None."""
         ident = (self.store.get("delivery_input", delivery["delivery_id"]) or {}).get("schedule_id")
-        schedule = ident and self.store.get("schedule", f"{delivery['project_id']}:{ident}")
-        return schedule if schedule and schedule["approved"] else None
+        return self.store.get("schedule", f"{delivery['project_id']}:{ident}") if ident else None
+
+    def not_for_wake(self, project_id, agent_id):
+        """The threads of requests that wait here for their turn or for the Owner, or that were taken back before they
+        started. Something that the Owner sent into such a thread later counts again."""
+        latest = {(d["thread_ref"]["log_id"], d["thread_ref"]["thread_id"]): d
+                  for d in self.runtime.calls(project_id, agent_id) if d["thread_ref"]}
+        return {thread for thread, d in latest.items() if (d["state"] == "queued" or d["state"] == "cancelled" and not d["run_id"])
+                and (self.store.get("delivery_input", d["delivery_id"]) or {}).get("schedule_id")}
 
     def waiting(self, schedule):
         """Its requests that have not started."""
@@ -199,7 +235,7 @@ class Schedules:
     def view(self, record, schedule, parts=None):
         parts = parts or self.parts(record)
         changed, zone, last = self.changed(record, schedule, parts), record["config"]["project"]["timezone"], schedule["last"]
-        state = "changed" if changed else "enabled" if schedule["approved"] else "paused"
+        state = "paused" if not schedule["approved"] else "changed" if changed else "enabled"
         return dict({name: schedule[name] for name in ("schedule_id", "project_id", *PLAN, "created_at", "updated_at")},
                     title=title_of(schedule["text"]), time_zone=zone, state=state, changed=changed,
                     next_run_at=schedule["next_at"] if state == "enabled" else stamp(next_time(schedule, ZoneInfo(zone), self.clock())),
@@ -245,11 +281,19 @@ class Schedules:
         parts, agent = self.check(record, schedule, setup_id), self.ready(record)
         if schedule["approved"] == parts:
             return
-        for delivery in self.waiting(schedule):
-            if delivery["agent_id"] != agent["id"] or delivery["thread_ref"]["log_id"] not in agent["log_ids"]:
-                self.runtime.cancel(schedule["project_id"], delivery["delivery_id"], "schedule_stopped")
+        self.keep(schedule, agent)
         schedule.update(approved=parts, approved_at=stamp(), known=schedule["last"] and schedule["last"]["planned_at"])
         schedule["next_at"] = stamp(self.after(schedule, self.clock()))
+
+    def keep(self, schedule, agent):
+        """What waits for this lead still waits, and is returned. A request for the lead before is taken back."""
+        kept = []
+        for delivery in self.waiting(schedule):
+            if delivery["agent_id"] == agent["id"] and delivery["thread_ref"]["log_id"] in agent["log_ids"]:
+                kept.append(delivery)
+            else:
+                self.runtime.cancel(schedule["project_id"], delivery["delivery_id"], "schedule_stopped")
+        return kept
 
     def pause(self, schedule):
         """Nothing is sent any more, and what has not started is taken back."""
@@ -258,12 +302,17 @@ class Schedules:
         schedule.update(approved=None, approved_at=None, known=None, next_at=None)
 
     def run_now(self, record, schedule, setup_id):
-        if self.changed(record, schedule):
+        changed = self.changed(record, schedule)
+        if changed and schedule["approved"]:
             raise Problem(409, "approval_needed", "The approved setup has changed. Check it and enable the schedule again first.")
-        self.check(record, schedule, setup_id)
+        parts = self.check(record, schedule, setup_id)
+        if changed:  # the Owner has looked again at a request that was held
+            for delivery in self.keep(schedule, self.ready(record)):
+                self.store.put("delivery_input", delivery["delivery_id"], dict(self.store.get("delivery_input", delivery["delivery_id"]), approved=parts))
+                return
         if self.waiting(schedule):
             raise Problem(409, "already_waiting", "A request of this schedule still waits in the queue.")
-        delivery = self.send(record, schedule)
+        delivery = self.send(record, schedule, parts)
         schedule["last"] = dict(planned_at=None, at=stamp(self.clock()), state="sent", reason=None, missed_count=0, delivery_id=delivery["delivery_id"])
 
 

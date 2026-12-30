@@ -161,6 +161,37 @@ test("nobody approves their own work", () => {
     .toEqual([expect.objectContaining({ n: 3, name: "Reviewer", result: "changes", problem: null, later: "Builder" })]);
 });
 
+test.each([
+  // The review of 0.2.0: only the first sentence counted, and it was shown as approved.
+  ["Verdict: Passed 5 of 8 tests. Changes requested.", null], ["Verdict: Passed 8 of 8 tests.", null], ["Verdict: approved. 5 of 8 tests pass.", null],
+  ["Verdict: approved. However, please rename the timer.", null], ["Verdict: approved. Two tests fail.", null], ["Verdict: approved. The build is broken.", null],
+  ["Verdict: approved. All 12 tests pass, 0 failed.", "approved"], ["Verdict: approved. 8 of 8 tests pass, no changes needed.", "approved"], ["Verdict: passed.", "approved"],
+  ["Verdict: changes requested. Passed 8 of 8 tests.", "changes"],
+])("the whole line of the verdict %j is quoted and is %j", (text, result) => {
+  expect(review(TASK, work, ["Reviewer", text])).toMatchObject({ text, result, problem: null });
+});
+
+test("a comment that also asks for changes is no approval", () => {
+  expect(review(TASK, work, ["Reviewer", "Changes are needed in `src/led.c`.\n\nVerdict: approved"])).toMatchObject({ text: "Changes are needed in src/led.c. ... Verdict: approved", result: null });
+  expect(review(TASK, work, ["Reviewer", "Verdict: approved\n\nChanges requested: rename it."])).toMatchObject({ text: "Verdict: approved ... Changes requested: rename it.", result: null });
+  expect(review(TASK, work, ["Reviewer", "Verdict: not ready\nVerdict: approved"])).toMatchObject({ result: null });
+  expect(review(TASK, work, ["Reviewer", "All changes requested before are in.\n\nVerdict: approved"])).toMatchObject({ result: "approved" });
+});
+
+test("a reviewer who says that they edited something is not independent", () => {
+  for (const own of ["I edited src/led.c to fix the timer.", "The timer was wrong, so I edited it.", "I also quickly patched `src/led.c`.", "I made two small changes in `src/led.c`.",
+    "Edited `src/led.c`.", "The loop was modified by me.", "I edited `src/led.c` and did not touch the tests."])
+    expect(review(TASK, work, ["Reviewer", `${own}\n\nVerdict: approved`])).toMatchObject({ problem: "own" });
+  for (const other of ["I read what Builder edited.", "I did not edit anything.", "I have not changed `src/led.c`.", "I made no edits.", "I changed nothing."])
+    expect(review(TASK, work, ["Reviewer", `${other}\n\nVerdict: approved`])).toMatchObject({ problem: null, result: "approved" });
+});
+
+test("a verdict of somebody who is not in the team is only quoted", () => {
+  expect(review(TASK, work, ["Stranger", "Verdict: approved"])).toMatchObject({ name: "Stranger", text: "Verdict: approved", problem: "stranger" });
+  expect(of(TASK, work, ["Reviewer", "Verdict: changes requested"], ["Stranger", "Verdict: approved"]).reviews.map((r) => [r.name, r.problem])).toEqual([["Reviewer", null]]);
+  expect(summarize(splitThread(thread(TASK, work, ["Reviewer", "Verdict: approved"])).comments, "Builder", undefined)!.reviews[0]).toMatchObject({ problem: "stranger" });
+});
+
 test("the newest verdict of every reviewer is shown", () => {
   const all = of(TASK, work, ["Reader", "Verdict: changes requested"], ["Reviewer", "Changes requested."], ["Reviewer", "Approved."]).reviews;
   expect(all.map((r) => [r.name, r.n, r.result, r.later])).toEqual([["Reviewer", 5, "approved", null], ["Reader", 3, "changes", "Reviewer"]]);

@@ -72,7 +72,8 @@ function Check({ s, setup, busy, error, onEnable, onRun, onClose }: {
 }) {
   const c = setup.connection;
   const team = useProject(s.project_id).data?.config.agents.length ?? 0;
-  const held = s.state === "changed" && waits(s);
+  const held = s.changed.length > 0 && waits(s), once = held && s.state === "paused";
+  const go = once ? "run it once or enable the schedule" : "enable it";
   return (
     <section className="panel form" aria-label="Check before you enable it">
       <dl className="facts">
@@ -84,15 +85,15 @@ function Check({ s, setup, busy, error, onEnable, onRun, onClose }: {
       <NotesThatGo projectId={s.project_id} notes={setup.notes} />
       <div className="muted small">
         {team > 1 && "If the lead calls other members, they use their own models and connections. "}
-        If the lead, the team, a model, a connection, the notes or the time zone changes later, MAS sends nothing until you check it again.
+        If the lead, the team, a role file, a model, a connection, the notes or the time zone changes later, MAS sends nothing until you check it again.
       </div>
-      {held && <div className="note small">{s.last_run!.delivery!.agent_id === setup.agent_id ? "The request that waits goes on as soon as you enable it." : "The request that waits was for another lead. It is taken back when you enable this."}</div>}
+      {held && <div className="note small">{s.last_run!.delivery!.agent_id === setup.agent_id ? `The request that waits goes on as soon as you ${go}.` : `The request that waits was for another lead. It is taken back when you ${go}.`}</div>}
       {setup.problem && <div className="note note--warn small">It cannot run now. {reasonText(setup.problem)}</div>}
       {!s.last_run && !setup.problem && <div className="note small">It has not run yet. You can run it once first, to see whether the answer is what you want.</div>}
       <ErrorNote error={error} />
       <div className="row">
         <Button type="button" variant="primary" disabled={busy || !!setup.problem} onClick={onEnable}>Enable</Button>
-        {s.state === "paused" && <Button type="button" disabled={busy || !!setup.problem || waits(s)} onClick={onRun}>Run once now</Button>}
+        {s.state === "paused" && <Button type="button" disabled={busy || !!setup.problem || (waits(s) && !once)} onClick={onRun}>Run once now</Button>}
         <Button type="button" onClick={onClose}>Close</Button>
       </div>
     </section>
@@ -146,11 +147,15 @@ function ScheduleItem({ s, setup }: { s: Schedule; setup: ScheduleSetup }) {
       {s.state === "changed" && (
         <div className="note note--warn small" role="status">Nothing is sent, because {changedParts(s.changed)} changed since you enabled it.{waits(s) && " Its last request waits for you, too."}</div>
       )}
+      {s.state === "paused" && s.changed.length > 0 && (
+        <div className="note note--warn small" role="status">Its request waits for you, because {changedParts(s.changed)} changed since you started it.</div>
+      )}
       {open !== "check" && (
         <div className="row small">
           {s.state !== "enabled" && <Button type="button" variant="primary" disabled={busy} onClick={() => show("check")}>Check and enable</Button>}
           {s.state === "enabled" && <Button type="button" disabled={busy || waits(s)} title={waits(s) ? "The request before it still waits" : undefined} onClick={() => run.mutate(s)}>Run now</Button>}
           {s.state !== "paused" && <Button type="button" disabled={busy} title={waits(s) ? "Its request that waits is taken back" : undefined} onClick={() => pause.mutate(s)}>Pause</Button>}
+          {s.state === "paused" && s.changed.length > 0 && <Button type="button" disabled={busy} onClick={() => pause.mutate(s)}>Take it back</Button>}
           <button type="button" className="linklike" onClick={() => { change.reset(); show(null); setEditing(s); }}>Edit</button>
           <button type="button" className="linklike" onClick={() => show("delete")}>Delete</button>
         </div>
